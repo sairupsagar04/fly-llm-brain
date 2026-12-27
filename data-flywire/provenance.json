@@ -1,0 +1,92 @@
+{
+ "dataset": "FlyWire FAFB (female adult fly brain) v783 subcircuit",
+ "extracted_with": "tools/extract_flywire.py",
+ "connectivity_source": {
+  "file": "proofread_connections_783.feather",
+  "md5": "f48f972d262323a102aed49af1396b8a",
+  "origin": "Zenodo record 10676866, DOI 10.5281/zenodo.10676866",
+  "rows_pair_x_neuropil": 16847997
+ },
+ "annotations_source": {
+  "file": "annotations.tsv",
+  "md5": "fd4fcb205256ca2f80a2eca3a0cc5d87",
+  "origin": "github.com/flyconnectome/flywire_annotations supplemental_files/Supplemental_file1_neuron_annotations.tsv",
+  "annotated_neurons": 139248
+ },
+ "license": "CC BY-NC 4.0 (FlyWire public-release data; attribution required, non-commercial use only). See DATA_LICENSE.md.",
+ "citations": [
+  "Dorkenwald et al., Nature 2024 (FlyWire connectome)",
+  "Schlegel et al., Nature 2024 (cell-type annotations)",
+  "Eckstein, Bates et al., Cell 2024 (neurotransmitter predictions)"
+ ],
+ "selection": {
+  "max_neurons": 1500,
+  "min_synapses": 5.0,
+  "orn_cap_per_type_side": 2,
+  "flight_dn_cap": 160,
+  "sensory_seeds": 526,
+  "motor_seeds": 167,
+  "orn_kept": 212,
+  "flight_dn_kept": 159,
+  "seed_labels": {
+   "sensory:vision_right": 50,
+   "sensory:looming": 210,
+   "motor:turn_right": 2,
+   "sensory:vision_left": 54,
+   "motor:escape_jump": 2,
+   "motor:walk": 2,
+   "motor:turn_left": 2,
+   "sensory:odor_left": 106,
+   "sensory:odor_right": 106,
+   "motor:flight": 159
+  },
+  "seed_cell_types": {
+   "LPLC2": 210,
+   "LC4": 104,
+   "DNp17": 12,
+   "ORN_D": 4,
+   "ORN_DA1": 4,
+   "ORN_DA2": 4,
+   "ORN_DA3": 4,
+   "ORN_DA4l": 4,
+   "ORN_DA4m": 4,
+   "ORN_DC1": 4,
+   "ORN_DC2": 4,
+   "ORN_DC3": 4,
+   "ORN_DC4": 4,
+   "ORN_DL1": 4,
+   "ORN_DL2d": 4,
+   "ORN_DL2v": 4,
+   "ORN_DL3": 4,
+   "ORN_DL4": 4,
+   "ORN_DL5": 4,
+   "ORN_DM1": 4
+  },
+  "interneurons_kept": 807,
+  "pruned_isolated": 53,
+  "bridge_interneurons": 807,
+  "neurons_total": 1447,
+  "edge_pairs_between_kept": 91626,
+  "edges_written": 23324,
+  "role_counts": {
+   "interneuron": 807,
+   "motor": 149,
+   "sensory": 491
+  },
+  "sensory_channels": {
+   "vision_right": 50,
+   "vision_left": 54,
+   "looming": 210,
+   "odor_left": 91,
+   "odor_right": 86
+  },
+  "motor_actions": {
+   "turn_left": 2,
+   "turn_right": 2,
+   "walk": 2,
+   "escape_jump": 2,
+   "flight": 141
+  }
+ },
+ "heuristic_warning": "Sensory channel and motor action labels are a simulator-interface mapping from cell type/side (documented in the extractor), not measured function for every neuron. Neurotransmitters are argmax predictions. Rate-model dynamics are an abstraction; readouts are not biological measurements."
+}

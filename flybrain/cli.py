@@ -17,9 +17,17 @@ ROOT = Path(__file__).resolve().parent.parent
 def main(argv=None):
     p = argparse.ArgumentParser(prog="flybrain", description="Fly Brain LLM: Ollama + connectome simulation")
     p.add_argument("scenario", nargs="*", help="environmental scenario text")
-    p.add_argument("--connections", default=str(ROOT / "data/connections.csv"))
-    p.add_argument("--neurons", default=str(ROOT / "data/neurons.json"))
-    p.add_argument("--source-label", default="SYNTHETIC SAMPLE (not FlyWire)")
+    _fw = ROOT / "data-flywire"
+    _use_fw = (_fw / "connections.csv").exists()
+    p.add_argument("--connections", default=str(
+        _fw / "connections.csv" if _use_fw else ROOT / "data/connections.csv"),
+        help="default: real FlyWire v783 subcircuit (data-flywire/); "
+             "pass data/connections.csv for the synthetic sample")
+    p.add_argument("--neurons", default=str(
+        _fw / "neurons.json" if _use_fw else ROOT / "data/neurons.json"))
+    p.add_argument("--source-label", default=(
+        "FlyWire FAFB v783 subcircuit (CC BY-NC 4.0)" if _use_fw
+        else "SYNTHETIC SAMPLE (not FlyWire)"))
     p.add_argument("--steps", type=int, default=None,
                    help="default 12 (rate) / 60 (spiking)")
     p.add_argument("--normalize", choices=["post", "sqrt", "none"], default=None,

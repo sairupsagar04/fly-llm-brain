@@ -225,10 +225,19 @@ def create_app(connections=None, neurons=None, source_label=None,
                use_llm=True):
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
+    # Default brain: the real FlyWire FAFB v783 subcircuit extract
+    # (data-flywire/, CC BY-NC 4.0) when present; the labelled
+    # synthetic sample (data/) is the fallback / --connections override.
+    flywire = ROOT / "data-flywire"
+    use_flywire = connections is None and (flywire / "connections.csv").exists()
     conn = load_connectome(
-        connections or str(ROOT / "data/connections.csv"),
-        neurons or str(ROOT / "data/neurons.json"),
-        source_label=source_label or "SYNTHETIC SAMPLE (not FlyWire)",
+        connections or str(flywire / "connections.csv" if use_flywire
+                           else ROOT / "data/connections.csv"),
+        neurons or str(flywire / "neurons.json" if use_flywire
+                       else ROOT / "data/neurons.json"),
+        source_label=source_label or (
+            "FlyWire FAFB v783 subcircuit (CC BY-NC 4.0)" if use_flywire
+            else "SYNTHETIC SAMPLE (not FlyWire)"),
         normalize=normalize)
     client = OllamaClient(ollama_host or os.environ.get(
         "OLLAMA_HOST", "http://localhost:11434"),
@@ -252,6 +261,12 @@ def create_app(connections=None, neurons=None, source_label=None,
                 "edges": conn.edges, "normalize": normalize,
                 "sign_counts": conn.load_report.get("sign_counts"),
                 "channel_coverage": channel_coverage(conn),
+                "license": ("CC BY-NC 4.0 -- FlyWire Consortium, "
+                            "non-commercial use only; see DATA_LICENSE.md"
+                            if "FlyWire" in conn.source_label else None),
+                "attribution": ("FlyWire FAFB v783 (Dorkenwald et al. "
+                                "2024; Schlegel et al. 2024 annotations)"
+                                if "FlyWire" in conn.source_label else None),
             },
             "ollama": {"available": bool(client and health_cache["ollama"]),
                        "model": client.model if client else None,

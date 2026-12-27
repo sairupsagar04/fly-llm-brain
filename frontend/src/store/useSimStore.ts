@@ -27,7 +27,8 @@ export interface Pathways {
 export interface BackendHealth {
   llm_status: string
   connectome: { source_label: string; neurons: number; edges: number
-                sign_counts?: Record<string, number> } | null
+                sign_counts?: Record<string, number>
+                license?: string | null; attribution?: string | null } | null
   ollama: { available: boolean; model: string | null }
 }
 export type SourceMode = 'auto' | 'live' | 'mock'

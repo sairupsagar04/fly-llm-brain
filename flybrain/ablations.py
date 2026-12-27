@@ -79,18 +79,26 @@ def top_pathways(conn: Connectome, sim, top_k=10):
     Caveat (stated in output): strongest-edge tracing over-emphasises a few
     connections and ignores distributed weak pathways."""
     final = sim.final
-    contribs = []
+    # Heap-select top_k instead of building+sorting a dict per edge:
+    # on the 23k-edge FlyWire subcircuit the sort cost ~37 ms/tick and
+    # broke the 18 Hz server loop; this is ~2 ms.
+    import heapq
+    heap = []  # (abs_contribution, k, post)
     for post in range(conn.n):
         for k in range(conn.indptr[post], conn.indptr[post + 1]):
-            pre = conn.indices[k]
-            contribs.append({
-                "pre": conn.neurons[pre].id, "post": conn.neurons[post].id,
-                "weight": conn.weights[k], "sign": conn.signs[k],
-                "transmitter": conn.transmitters[k],
-                "pre_activation": final[pre],
-                "contribution": conn.weights[k] * final[pre],
-            })
-    contribs.sort(key=lambda c: -abs(c["contribution"]))
+            c = abs(conn.weights[k] * final[conn.indices[k]])
+            if len(heap) < top_k:
+                heapq.heappush(heap, (c, k, post))
+            elif top_k and c > heap[0][0]:
+                heapq.heapreplace(heap, (c, k, post))
+    contribs = [{
+        "pre": conn.neurons[conn.indices[k]].id,
+        "post": conn.neurons[post].id,
+        "weight": conn.weights[k], "sign": conn.signs[k],
+        "transmitter": conn.transmitters[k],
+        "pre_activation": final[conn.indices[k]],
+        "contribution": conn.weights[k] * final[conn.indices[k]],
+    } for _c, k, post in sorted(heap, reverse=True)]
     motors = conn.by_role("motor")
     chain = []
     if motors:
@@ -110,7 +118,7 @@ def top_pathways(conn: Connectome, sim, top_k=10):
                     best_val, best = val, conn.neurons[conn.indices[k]]
             cur = best
         chain.reverse()
-    return {"top_edges": contribs[:top_k], "top_motor_chain": chain,
+    return {"top_edges": contribs, "top_motor_chain": chain,
             "caveat": "strongest-edge tracing ignores distributed weak pathways"}
 
 

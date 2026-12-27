@@ -6,10 +6,20 @@ injected into sensory neurons and propagated in discrete leaky steps through a
 sparse (CSR) synaptic adjacency matrix to motor output nodes; the LLM then
 interprets the motor readout. No training — pre-defined synaptic weights only.
 
-> **Honesty note:** the bundled `data/` is a **synthetic sample** (108 neurons,
-> 753 edges, hand-designed toy circuit from `tools/generate_synthetic.py`
-> with bilateral channels + E/I competition) — it is **not FlyWire data** and its
-> readouts are not biological measurements. Swap in real FlyWire exports below.
+> **Brain data:** the default connectome is now a **real FlyWire FAFB
+> v783 subcircuit** in `data-flywire/` — 1,447 neurons / 23,324 edges
+> (≥5 synapses) extracted deterministically from the Zenodo 10676866
+> proofread connections + flywire_annotations cell types by
+> `tools/extract_flywire.py` (LPLC2 looming, LC4 vision L/R, ORN odor
+> L/R, DNp01 giant-fiber escape, DNa01/02 turn, DNp* flight pool,
+> bridge interneurons). License **CC BY-NC 4.0, non-commercial** —
+> see `DATA_LICENSE.md` and `data-flywire/provenance.json`.
+> Neurotransmitters are argmax predictions; sensory/motor action
+> labels are a documented simulator-interface heuristic; dynamics are
+> a rate-model abstraction, not biological measurements.
+> The old synthetic sample (108 neurons, `data/`) remains as a
+> labelled fallback: `--connections data/connections.csv
+> --neurons data/neurons.json --source-label "SYNTHETIC SAMPLE"`.
 > If Ollama is unreachable, a keyword/template fallback runs and is labelled
 > `keyword_fallback_not_llm` / `template_fallback_not_llm` in every output.
 
@@ -58,28 +68,32 @@ cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
 - `--normalize post|sqrt|none` (CLI/config/server): `none` keeps raw
   synapse counts and preserves E/I balance; `sqrt` compresses counts.
 
-## Use real FlyWire data
-No FlyWire data is bundled (the v783 proofread connections file alone is
-852 MB). `tools/extract_flywire.py` extracts a 500-2,000 neuron
-sensorimotor subcircuit from a real export you download (Zenodo record
-10676866, CC BY-NC 4.0; cell types from FlyWire Codex), with argmax
-neurotransmitter predictions and a flagged cell-type role heuristic.
-`flybrain/fast.py` runs the same rate update via scipy CSR when scipy is
-installed. Manual route:
-1. Export/download a FlyWire (or hemibrain) edge list and neuron table.
-2. Save edges as `connections.csv` with columns `pre,post,weight`
-   (aliases `source/target`, `pre_root_id/post_root_id`,
-   `synapses/count/synapse_count` also accepted; edges to neurons missing
-   from the neuron file are skipped and counted, never invented).
-   Run `--validate` first: the report counts rows read/kept/skipped (with
-   reasons), duplicates merged, self-loops, negative/zero weights, weight
-   range, role/modality/action coverage, isolated neurons and motor neurons
-   unreachable from any sensory neuron. `--strict` fails on any warning.
-3. Save neurons as `neurons.json`: `{"neurons":[{"id":...,"name":...,
-   "role":"sensory|interneuron|motor","modality":"vision|olfaction|mechanosensory|gustatory|thermosensory|hygrosensory","action":"walk|..."}]}`
-   — you must supply the sensory/motor classification from FlyWire cell-type
-   annotations; this code does not guess it.
-4. Run with `--connections your.csv --neurons your.json --source-label "FlyWire <version>"`.
+## FlyWire data (bundled extract + re-extraction)
+`data-flywire/` is the default for both CLI and server. Measured on
+the extract (post-normalised, gain 1.6, 12 steps): silence = all-zero
+motor readout; full looming -> escape_jump (DNp01) ~0.06, flight
+~0.42; bilateral odor -> flight ~0.78, escape ~0.01. Sign counts from
+predicted transmitters: 15,256 excitatory / 7,641 inhibitory /
+427 modulatory edges. 9 motor neurons are unreachable from the kept
+sensory seeds inside the subcircuit (reported, not hidden).
+
+Re-extract or change the subcircuit size:
+```bash
+# 1. proofread_connections_783.feather (852 MB) from
+#    https://zenodo.org/records/10676866
+# 2. Supplemental_file1_neuron_annotations.tsv from
+#    github.com/flyconnectome/flywire_annotations
+pip install pandas pyarrow
+python3 tools/extract_flywire.py \
+    --connections proofread_connections_783.feather \
+    --annotations Supplemental_file1_neuron_annotations.tsv \
+    --out data-flywire/ --max-neurons 1500 --min-synapses 5
+```
+The extractor is deterministic, refuses to invent unmatched seeds,
+prunes isolated neurons, and writes `provenance.json` with input
+checksums and selection counts. Server ticks use the scipy CSR path
+(`requirements-server.txt`); pure-Python fallback is ~40 ms/tick on
+this graph vs ~1 ms vectorised.
 
 ## Layout
 - `flybrain/connectome.py` — CSR sparse graph, streaming CSV/JSON loaders with

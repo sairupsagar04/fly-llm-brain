@@ -60,6 +60,13 @@ export default function BrainBoard() {
           {health?.connectome && <> · {health.connectome.neurons} neurons / {health.connectome.edges} edges
             · {health.connectome.source_label}</>}
         </p>
+        {health?.connectome?.attribution && (
+          <p className="mt-1 font-mono text-[9.5px] leading-snug text-[#5a6a5f]">
+            Brain data: {health.connectome.attribution} ·{' '}
+            {health.connectome.license} · action labels are a documented
+            heuristic, dynamics are a rate-model abstraction
+          </p>
+        )}
         {!live && (
           <p className="mt-1 font-mono text-[10px] font-bold text-[#b96a1e]">
             BROWSER FALLBACK — connectome not steering; run

@@ -1,5 +1,5 @@
-# Server bridge only; core flybrain stays stdlib-only.
 fastapi>=0.110
 uvicorn[standard]>=0.29
-# Optional vectorised sim (flybrain.fast):
-# scipy>=1.11
+# Vectorised connectome sim: needed for 18 Hz ticks on the
+# 1,447-neuron FlyWire subcircuit (pure-Python fallback is ~40 ms/tick).
+scipy>=1.11

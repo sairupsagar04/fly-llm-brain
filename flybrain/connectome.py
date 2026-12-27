@@ -460,6 +460,11 @@ def sensory_from_channels(conn: Connectome, channels: dict[str, float]) -> dict[
     for ch, v in channels.items():
         if ch in by_mod:
             put(by_mod[ch], v)
+        elif ch == "vision_center" and (by_mod.get("vision_left")
+                                        or by_mod.get("vision_right")):
+            # No dedicated centre population (e.g. FlyWire LC4 is
+            # left/right only): centre stimulus drives both sides.
+            put(by_mod.get("vision_left", []) + by_mod.get("vision_right", []), v)
         elif ch in CHANNEL_PARENT:
             parent = by_mod.get(CHANNEL_PARENT[ch], [])
             if not parent:
@@ -483,6 +488,11 @@ def sensory_from_channels(conn: Connectome, channels: dict[str, float]) -> dict[
 def channel_coverage(conn: Connectome) -> dict:
     """Which bilateral channels have dedicated neurons vs legacy fallback."""
     mods = {n.modality for n in conn.by_role("sensory")}
-    return {ch: ("dedicated" if ch in mods else
-                 "legacy_split" if CHANNEL_PARENT[ch] in mods else "missing")
-            for ch in CHANNELS}
+    def cov(ch):
+        if ch in mods:
+            return "dedicated"
+        if ch == "vision_center" and ("vision_left" in mods
+                                      or "vision_right" in mods):
+            return "left_right_fallback"
+        return "legacy_split" if CHANNEL_PARENT[ch] in mods else "missing"
+    return {ch: cov(ch) for ch in CHANNELS}

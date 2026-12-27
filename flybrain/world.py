@@ -238,7 +238,7 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     world.wing_speed = _clamp(0.45 + speed * 0.22 + commands["escape"] * 0.5, 0.3, 1.6)
     prox_max = max(sensory["vision_left"], sensory["vision_center"],
                    sensory["vision_right"])
-    if sensory["looming"] > 0.32 and commands["escape"] > 0.25:
+    if sensory["looming"] > 0.32 and commands["escape"] > 0.04:  # DNp01 readout scale on FlyWire graph (~0.06 at full looming)
         world.state = "EVADING"
     elif prox_max > 0.52:
         world.state = "AVOIDING"
