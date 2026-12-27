@@ -429,3 +429,58 @@ export function initialPopulation(size = 12, seed = 7): Genome[] {
   while (pop.length < size) pop.push(mutate(seedGenome(seed + pop.length), rng, 0.3, 0.55))
   return pop
 }
+
+/* ---------------- camera / placement helpers (pure) ---------------- */
+/** Push a point (XZ) at least minDist away from a centre; used so spawned
+ *  objects never land on top of the fly/camera. */
+export function pushOutXZ(point: Vec3, centre: Vec3, minDist: number): Vec3 {
+  const dx = point[0] - centre[0], dz = point[2] - centre[2]
+  const d = Math.hypot(dx, dz)
+  if (d >= minDist) return [...point] as Vec3
+  const nx = d > 0.001 ? dx / d : 1, nz = d > 0.001 ? dz / d : 0
+  return [centre[0] + nx * minDist, point[1], centre[2] + nz * minDist]
+}
+
+/**
+ * Keep the chase camera out of obstacles: walk the fly→camera segment
+ * analytically against obstacle cylinders (no raycasting instanced meshes).
+ * If blocked, stop before the obstacle; if that would be too close to the
+ * fly, lift above it instead. Camera also never goes under the terrain.
+ */
+export function clearCameraPosition(fly: Vec3, desired: Vec3, obstacles: Obstacle[], minDist = 2.0): Vec3 {
+  const dx = desired[0] - fly[0], dy = desired[1] - fly[1], dz = desired[2] - fly[2]
+  const len = Math.hypot(dx, dy, dz) || 1
+  let tHit = 1
+  let hitTop = -Infinity
+  for (const o of obstacles) {
+    const r = o.radius + 0.35
+    const ox = fly[0] - o.pos[0], oz = fly[2] - o.pos[2]
+    const a = dx * dx + dz * dz
+    if (a < 1e-6) continue
+    const b = 2 * (ox * dx + oz * dz)
+    const c = ox * ox + oz * oz - r * r
+    const disc = b * b - 4 * a * c
+    if (disc < 0) continue
+    const t = (-b - Math.sqrt(disc)) / (2 * a)
+    if (t <= 0.02 || t >= tHit) continue
+    const yAt = fly[1] + dy * t
+    const top = o.pos[1] + o.height + 0.25
+    if (yAt > top) continue
+    tHit = t; hitTop = top
+  }
+  let out: Vec3
+  if (tHit < 1) {
+    const tStop = Math.max(0, tHit - 0.45 / len)
+    if (tStop * len >= minDist) {
+      out = [fly[0] + dx * tStop, fly[1] + dy * tStop, fly[2] + dz * tStop]
+    } else {
+      // too close if we stop: rise over the obstacle, keep some distance
+      const t = Math.min(1, minDist / len)
+      out = [fly[0] + dx * t, Math.max(fly[1] + dy * t, hitTop + 0.55), fly[2] + dz * t]
+    }
+  } else {
+    out = [...desired] as Vec3
+  }
+  out[1] = Math.max(out[1], terrainHeight(out[0], out[2]) + 0.6)
+  return out
+}

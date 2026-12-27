@@ -25,11 +25,11 @@ export function Bar({ label, v, color = '#0e7c9c' }: { label: string; v: number;
   const pct = Math.round(Math.min(1, Math.max(0, v)) * 100)
   return (
     <div className="flex items-center gap-2">
-      <span className="w-[74px] shrink-0">{label}</span>
+      <span className="w-[52px] shrink-0">{label}</span>
       <span className="h-2.5 flex-1 border border-[#17211c] bg-white">
         <span className="block h-full" style={{ width: `${pct}%`, background: color }} />
       </span>
-      <span className="w-9 text-right">{v.toFixed(2)}</span>
+      <span className="w-8 text-right">{v.toFixed(2)}</span>
     </div>
   )
 }
@@ -47,7 +47,7 @@ export default function ConnectomeMiniGraph() {
   )
   return (
     <div>
-      <svg viewBox="0 0 264 182" className="w-full" role="img"
+      <svg viewBox="0 0 264 182" className="h-[142px] w-full" role="img"
         aria-label="Connectome activity: sensory to interneuron to motor">
         <text x={34} y={11} textAnchor="middle" fontSize={8} fontFamily="ui-monospace,monospace" fill="#5a6a5f">SENSORY</text>
         <text x={132} y={11} textAnchor="middle" fontSize={8} fontFamily="ui-monospace,monospace" fill="#5a6a5f">RELAY</text>
@@ -66,16 +66,12 @@ export default function ConnectomeMiniGraph() {
         {M.map((n, i) => node(132, n.y, n.id, Math.max(sensoryVals[i % 5], motorVals[i] * 0.7), i === 3 ? '#d9534a' : '#2e7d5b'))}
         {R.map((n, i) => node(230, n.y, n.id, motorVals[i], '#b96a1e'))}
       </svg>
-      <div className="mt-1 space-y-1 font-mono text-[11px]">
+      <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[10.5px]">
         <Bar label="L_TURN" v={m.left_turn} />
         <Bar label="R_TURN" v={m.right_turn} />
         <Bar label="THRUST" v={m.thrust} color="#2e7d5b" />
         <Bar label="ESCAPE" v={m.escape} color="#c63b32" />
       </div>
-      <p className="mt-2 font-mono text-[10px] text-[#5a6a5f]">
-        <span className="text-[#0e7c9c]">— excitatory</span>{'  '}
-        <span className="text-[#d9534a]">— inhibitory</span>
-      </p>
     </div>
   )
 }

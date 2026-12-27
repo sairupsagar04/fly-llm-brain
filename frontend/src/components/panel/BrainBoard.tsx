@@ -11,7 +11,7 @@ function Sparkline({ history }: { history: number[] }) {
   if (history.length < 2) {
     return <p className="font-mono text-[10px] text-[#5a6a5f]">reward history appears after generation 1</p>
   }
-  const w = 248, h = 44, pad = 4
+  const w = 248, h = 34, pad = 4
   const min = Math.min(...history), max = Math.max(...history)
   const span = max - min || 1
   const pts = history.map((v, i) =>
@@ -35,11 +35,11 @@ export default function BrainBoard() {
   const speeds = [1, 5, 20] as const
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-[#f7f8f5] text-[#17211c]">
-      <header className="border-b border-[#17211c] p-3">
+      <header className="border-b border-[#17211c] px-3 py-2">
         <div className="flex items-start justify-between gap-2">
           <div>
             <h1 className="text-[15px] font-bold leading-tight tracking-tight">Fly-LLM-Brain</h1>
-            <p className="font-mono text-[10px] text-[#5a6a5f]">Drosophila · outdoor meadow · connectome + LLM</p>
+            <p className="font-mono text-[10px] text-[#5a6a5f]">Drosophila · meadow · connectome + LLM</p>
           </div>
           <span className={`px-2 py-1 font-mono text-[10px] font-bold ${badge[state]}`}>{state}</span>
         </div>
@@ -48,13 +48,13 @@ export default function BrainBoard() {
           <span>tick {tick}</span>
         </div>
         {connection !== 'connected' && (
-          <p className="mt-1 border border-[#b96a1e] bg-[#fdf3e3] px-2 py-1 font-mono text-[10px]">
-            MOCK FEED — simulated telemetry, no backend/Ollama call.
+          <p className="mt-1 font-mono text-[10px] font-bold text-[#b96a1e]">
+            MOCK FEED — no backend/Ollama call
           </p>
         )}
       </header>
 
-      <section className="border-b border-[#c9d2c6] p-3" aria-label="Training">
+      <section className="border-b border-[#c9d2c6] px-3 py-2" aria-label="Training">
         <div className="flex items-center justify-between">
           <h2 className="font-mono text-[11px] font-bold">
             {training.enabled ? `TRAINING ${training.speed}x` : 'LIVE'}
@@ -76,28 +76,26 @@ export default function BrainBoard() {
             </button>
           </div>
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px]">
-          <span>episode <b>{training.episode}</b></span>
-          <span>generation <b>{training.generation}</b></span>
+        <div className="mt-1.5 grid grid-cols-3 gap-x-2 gap-y-0.5 font-mono text-[11px]">
+          <span>ep <b>{training.episode}</b></span>
+          <span>gen <b>{training.generation}</b></span>
           <span>reward <b>{training.reward.toFixed(1)}</b></span>
           <span>success <b>{Math.round(training.successRate * 100)}%</b></span>
-          <span>best fit <b>{training.bestFitness.toFixed(1)}</b></span>
-          <span>mean fit <b>{training.meanFitness.toFixed(1)}</b></span>
+          <span>best <b>{training.bestFitness.toFixed(1)}</b></span>
+          <span>mean <b>{training.meanFitness.toFixed(1)}</b></span>
         </div>
         <div className="mt-2"><Sparkline history={training.history} /></div>
-        <p className="mt-1 font-mono text-[9.5px] leading-snug text-[#5a6a5f]">
-          Neuroevolution: MLP policy (8→10→4) over sensory→motor, population 12
-          evaluated headlessly each episode; reflexes override. Rewards +1/s
-          closing, +10 land, −5 collision, −0.1 circling.
+        <p className="mt-1 font-mono text-[9.5px] text-[#5a6a5f]">
+          MLP 8→10→4 · pop 12 · +1/s closing, +10 land, −5 hit
         </p>
       </section>
 
-      <section className="border-b border-[#c9d2c6] p-3">
-        <h2 className="mb-1 font-mono text-[11px] font-bold">CONNECTOME ACTIVITY</h2>
+      <section className="border-b border-[#c9d2c6] px-3 py-2">
+        <h2 className="mb-0.5 font-mono text-[11px] font-bold">CONNECTOME <span className="font-normal text-[#0e7c9c]">— exc</span> <span className="font-normal text-[#d9534a]">— inh</span></h2>
         <ConnectomeMiniGraph />
       </section>
 
-      <section className="border-b border-[#c9d2c6] p-3" aria-label="Sensors">
+      <section className="border-b border-[#c9d2c6] px-3 py-2" aria-label="Sensors">
         <h2 className="mb-1 font-mono text-[11px] font-bold">SENSORS</h2>
         <div className="space-y-1 font-mono text-[11px]">
           <Bar label="PROX L" v={sensory.vision_left} color="#365a6e" />
@@ -107,28 +105,38 @@ export default function BrainBoard() {
           <Bar label="ODOR R" v={sensory.odor_right} color="#b96a1e" />
           <Bar label="LOOMING" v={sensory.looming} color="#c63b32" />
         </div>
-        <p className="mt-1 font-mono text-[9.5px] text-[#5a6a5f]">
-          7 compound-eye rays · bilateral antennae, wind-drifted plume
-        </p>
+
       </section>
 
-      <section className="border-b border-[#c9d2c6] p-3">
-        <h2 className="mb-1 font-mono text-[11px] font-bold">
+      <section className="border-b border-[#c9d2c6] px-3 py-2">
+        <h2 className="mb-0.5 font-mono text-[11px] font-bold">
           LLM REASONING {connection === 'connected' ? '(qwen2.5-coder:3b)' : '(mock translator)'}
         </h2>
         <p className="text-[12px] leading-snug">
           <span className="font-mono text-[10px] text-[#5a6a5f]">PROMPT </span>{llm.prompt_summary}
         </p>
-        <pre className="mt-2 overflow-x-auto border border-[#17211c] bg-[#17211c] p-2 font-mono text-[10.5px] leading-relaxed text-[#cfe8d8]">
-          {JSON.stringify({ sensory_injection: llm.sensory_injection, active_neurons: llm.active_neurons, latency_ms: llm.latency_ms }, null, 1)}
-        </pre>
-        <p className="mt-2 text-[12px] leading-snug">{llm.interpreted_intent}</p>
-        <p className="mt-1 text-[11px] leading-snug text-[#415047]">{llm.reasoning}</p>
+        <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10.5px]">
+          {Object.entries(llm.sensory_injection).map(([k, v]) => (
+            <span key={k} className="border border-[#c9d2c6] bg-white px-1.5 py-0.5">
+              {k.replace('vision_', 'vis_')} <b>{Number(v).toFixed(2)}</b>
+            </span>
+          ))}
+          <span className="border border-[#17211c] bg-[#17211c] px-1.5 py-0.5 text-white">
+            {llm.active_neurons.join(' · ')}
+          </span>
+        </div>
+        <p className="mt-1.5 text-[12px] font-medium leading-snug">{llm.interpreted_intent}</p>
+        <details className="mt-1">
+          <summary className="cursor-pointer font-mono text-[10px] text-[#5a6a5f]">raw JSON · latency {llm.latency_ms}ms</summary>
+          <pre className="mt-1 overflow-x-auto border border-[#17211c] bg-[#17211c] p-2 font-mono text-[10px] leading-relaxed text-[#cfe8d8]">
+            {JSON.stringify({ sensory_injection: llm.sensory_injection, active_neurons: llm.active_neurons, latency_ms: llm.latency_ms, reasoning: llm.reasoning }, null, 1)}
+          </pre>
+        </details>
       </section>
 
-      <section className="p-3">
+      <section className="px-3 py-2">
         <h2 className="mb-1 font-mono text-[11px] font-bold">EVENT LOG</h2>
-        <ul className="space-y-1 font-mono text-[10.5px] leading-snug">
+        <ul className="space-y-0.5 font-mono text-[10.5px] leading-snug">
           {events.map((e, i) => (
             <li key={e.tick + '-' + i} className="border-l-2 border-[#0e7c9c] pl-2">{e.text}</li>
           ))}

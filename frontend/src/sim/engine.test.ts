@@ -155,3 +155,38 @@ describe('backend payload normalisation (Option B)', () => {
     expect(normalizePayload({ tick: 'x' })).toBeNull()
   })
 })
+
+import { clearCameraPosition, pushOutXZ } from './engine'
+describe('camera clearance & spawn push-out (video critique fixes)', () => {
+  const bush = (x: number, z: number, height = 2.4): Obstacle =>
+    ({ id: 9, kind: 'bush', pos: [x, terrainHeight(x, z), z], radius: 0.7, height })
+  it('clear path leaves desired camera unchanged (above terrain)', () => {
+    const out = clearCameraPosition([0, 1.8, 0], [1, 4.2, 6.4], [bush(-6, -6)])
+    expect(out[0]).toBeCloseTo(1); expect(out[2]).toBeCloseTo(6.4)
+  })
+  it('camera stops before a bush on the fly→camera segment, never inside it', () => {
+    const fly: [number, number, number] = [0, 1.6, 0]
+    const out = clearCameraPosition(fly, [0, 2.2, 6.4], [bush(0, 3.2)])
+    const dBush = Math.hypot(out[0] - 0, out[2] - 3.2)
+    const dFly = Math.hypot(out[0] - fly[0], out[2] - fly[2])
+    expect(dBush).toBeGreaterThan(0.7) // outside bush radius
+    expect(dFly).toBeGreaterThan(1.2) // still a usable shot
+    expect(out[2]).toBeLessThan(3.2) // stopped on fly side
+  })
+  it('obstacle right behind fly lifts camera over it instead of collapsing', () => {
+    const out = clearCameraPosition([0, 1.6, 0], [0, 2.0, 6.4], [bush(0, 0.9)])
+    expect(Math.hypot(out[0], out[2])).toBeGreaterThanOrEqual(1.9)
+    expect(out[1]).toBeGreaterThan(1.6)
+  })
+  it('camera never goes under terrain', () => {
+    const out = clearCameraPosition([20, 1.2, 20], [24, -3, 26], [])
+    expect(out[1]).toBeGreaterThanOrEqual(terrainHeight(out[0], out[2]) + 0.6 - 1e-9)
+  })
+  it('pushOutXZ enforces minimum spawn distance, leaves far points alone', () => {
+    const near = pushOutXZ([0.4, 0, 0], [0, 1.6, 0], 2.6)
+    expect(Math.hypot(near[0], near[2])).toBeCloseTo(2.6)
+    expect(pushOutXZ([5, 0, 5], [0, 1.6, 0], 2.6)).toEqual([5, 0, 5])
+    const onTop = pushOutXZ([0, 0, 0], [0, 1.6, 0], 2.6)
+    expect(Math.hypot(onTop[0], onTop[2])).toBeCloseTo(2.6)
+  })
+})

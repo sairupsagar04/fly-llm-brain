@@ -5,7 +5,7 @@ import * as THREE from 'three'
 import FlyModel from './FlyModel'
 import { simRef, trainingRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
 import {
-  createSim, evolveGeneration, mulberry32, stepSim, terrainHeight,
+  clearCameraPosition, createSim, evolveGeneration, mulberry32, stepSim, terrainHeight,
   type Env, type Obstacle,
 } from '../../sim/engine'
 
@@ -111,10 +111,18 @@ function CameraRig() {
     const st = simRef.sim
     const p = new THREE.Vector3(...st.pos)
     if (mode === 'chase') {
-      const back = new THREE.Vector3(-Math.sin(st.heading) * 3.6, 1.45, Math.cos(st.heading) * 3.6)
-      v.current.copy(p).add(back)
-      camera.position.lerp(v.current, 1 - Math.exp(-3.2 * dt))
-      camera.lookAt(p.x, p.y + 0.1, p.z)
+      // Wider 3/4 chase (was 3.6m dead-behind: fly filled frame, camera
+      // clipped inside bushes). Analytic clearance vs obstacle cylinders.
+      const back = new THREE.Vector3(
+        -Math.sin(st.heading) * 6.4 + Math.cos(st.heading) * 1.1, 2.6,
+        Math.cos(st.heading) * 6.4 + Math.sin(st.heading) * 1.1)
+      const desired = p.clone().add(back)
+      const clear = clearCameraPosition(st.pos, [desired.x, desired.y, desired.z],
+        useSimStore.getState().obstacles)
+      v.current.set(clear[0], clear[1], clear[2])
+      camera.position.lerp(v.current, 1 - Math.exp(-4.5 * dt))
+      // look slightly ahead of the fly so it sits lower-third, world visible
+      camera.lookAt(p.x + Math.sin(st.heading) * 1.6, p.y + 0.15, p.z - Math.cos(st.heading) * 1.6)
     } else {
       camera.position.copy(p).add(new THREE.Vector3(Math.sin(st.heading) * 0.5, 0.14, -Math.cos(st.heading) * 0.5))
       camera.lookAt(p.clone().add(new THREE.Vector3(Math.sin(st.heading) * 5, -st.pitch * 2, -Math.cos(st.heading) * 5)))
@@ -146,7 +154,7 @@ function Sky() {
 function Terrain() {
   const placeAt = useSimStore(s => s.placeAt)
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(110, 110, 110, 110)
+    const g = new THREE.PlaneGeometry(110, 110, 76, 76)
     g.rotateX(-Math.PI / 2)
     const pos = g.attributes.position as THREE.BufferAttribute
     const colors = new Float32Array(pos.count * 3)
@@ -159,7 +167,8 @@ function Terrain() {
       const x = pos.getX(i), z = pos.getZ(i)
       const h = terrainHeight(x, z)
       pos.setY(i, h)
-      tmp.copy(cA).lerp(cB, clamp01(0.5 + h * 0.45)).lerp(cC, jitter[i] * 0.28)
+      const patch = 0.5 + 0.5 * Math.sin(x * 0.35 + Math.sin(z * 0.3) * 2.1)
+      tmp.copy(cA).lerp(cB, clamp01(0.35 + h * 0.4 + patch * 0.3)).lerp(cC, jitter[i] * 0.18)
       colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b
     }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
@@ -185,17 +194,17 @@ function GroundCover() {
   const { grassData, bloomData } = useMemo(() => {
     const rng = mulberry32(1234)
     const grassData: { p: Vec3; s: number; r: number; c: THREE.Color }[] = []
-    for (let i = 0; i < 1400; i++) {
-      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * 34
+    for (let i = 0; i < 800; i++) {
+      const a = rng() * Math.PI * 2, r = 1.6 + Math.sqrt(rng()) * 36
       const x = Math.cos(a) * r, z = Math.sin(a) * r
       grassData.push({
-        p: [x, terrainHeight(x, z), z], s: 0.7 + rng() * 1.1, r: rng() * Math.PI,
+        p: [x, terrainHeight(x, z), z], s: 0.55 + rng() * 0.8, r: rng() * Math.PI,
         c: new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.5, 0.3 + rng() * 0.16),
       })
     }
     const bloomData: { p: Vec3; c: THREE.Color }[] = []
     const palette = ['#e8e3f2', '#f2c14e', '#d96c8a', '#ffffff']
-    for (let i = 0; i < 260; i++) {
+    for (let i = 0; i < 140; i++) {
       const a = rng() * Math.PI * 2, r = 2 + Math.sqrt(rng()) * 26
       const x = Math.cos(a) * r, z = Math.sin(a) * r
       bloomData.push({ p: [x, terrainHeight(x, z) + 0.32 + rng() * 0.15, z], c: new THREE.Color(palette[i % 4]) })
@@ -206,7 +215,7 @@ function GroundCover() {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
     grassData.forEach((d, i) => {
       e.set(0, d.r, 0); q.setFromEuler(e)
-      m.compose(new THREE.Vector3(d.p[0], d.p[1] + 0.14 * d.s, d.p[2]), q, new THREE.Vector3(d.s, d.s, d.s))
+      m.compose(new THREE.Vector3(d.p[0], d.p[1] + 0.13 * d.s, d.p[2]), q, new THREE.Vector3(d.s, d.s, d.s * 0.32))
       grass.current.setMatrixAt(i, m)
       grass.current.setColorAt(i, d.c)
     })
@@ -222,11 +231,11 @@ function GroundCover() {
   }, [grassData, bloomData])
   return <>
     <instancedMesh ref={grass} args={[undefined, undefined, grassData.length]} frustumCulled={false}>
-      <coneGeometry args={[0.09, 0.34, 5]} />
+      <coneGeometry args={[0.17, 0.3, 4]} />
       <meshStandardMaterial roughness={1} />
     </instancedMesh>
     <instancedMesh ref={blooms} args={[undefined, undefined, bloomData.length]} frustumCulled={false}>
-      <sphereGeometry args={[0.055, 8, 6]} />
+      <sphereGeometry args={[0.045, 7, 5]} />
       <meshStandardMaterial roughness={0.7} />
     </instancedMesh>
   </>
@@ -237,7 +246,7 @@ function Pollen() {
   const ref = useRef<THREE.Points>(null!)
   const { geo, seeds } = useMemo(() => {
     const rng = mulberry32(77)
-    const n = 320
+    const n = 140
     const arr = new Float32Array(n * 3)
     const seeds = new Float32Array(n)
     for (let i = 0; i < n; i++) {
@@ -264,7 +273,7 @@ function Pollen() {
     pos.needsUpdate = true
   })
   return <points ref={ref} geometry={geo}>
-    <pointsMaterial color="#fff6d8" size={0.045} transparent opacity={0.75} depthWrite={false} />
+    <pointsMaterial color="#fff6d8" size={0.035} transparent opacity={0.5} depthWrite={false} />
   </points>
 }
 
@@ -292,7 +301,7 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
         <meshStandardMaterial color="#7a5c3e" roughness={0.9} />
       </mesh>
       <mesh position={[0, o.height * 0.72, 0]} rotation={[0, 0.35, Math.PI / 2]} castShadow>
-        <cylinderGeometry args={[0.035, 0.035, 1.7, 6]} />
+        <cylinderGeometry args={[0.03, 0.03, 1.45, 6]} />
         <meshStandardMaterial color="#8a6a48" roughness={0.9} />
       </mesh>
     </group>
@@ -323,7 +332,7 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
   )
   if (o.kind === 'bush') return (
     <group position={[x, y, z]} ref={sway}>
-      {[[0, 0.62, 0, 0.78], [0.5, 0.45, 0.25, 0.55], [-0.48, 0.5, -0.2, 0.6], [0.1, 0.95, -0.15, 0.55]].map((b, i) => (
+      {[[0, 0.58, 0, 0.72], [0.45, 0.42, 0.22, 0.5], [-0.42, 0.46, -0.18, 0.54], [0.08, 0.88, -0.12, 0.48]].map((b, i) => (
         <mesh key={i} position={[b[0] * o.radius, b[1] * o.height, b[2] * o.radius]}
           scale={[1, 0.85, 1]} castShadow receiveShadow>
           <icosahedronGeometry args={[b[3] * o.radius, 1]} />
@@ -336,11 +345,11 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
   return (
     <group position={[x, y, z]}>
       <mesh position={[0, o.height * 0.32, 0]} castShadow>
-        <cylinderGeometry args={[o.radius * 0.55, o.radius, o.height * 0.64, 9]} />
+        <cylinderGeometry args={[o.radius * 0.5, o.radius * 0.85, o.height * 0.72, 8]} />
         <meshStandardMaterial color="#6b4e33" roughness={0.95} />
       </mesh>
-      <group ref={sway} position={[0, o.height * 0.64, 0]}>
-        {[[0, 0.9, 0, 1.5], [0.9, 0.45, 0.3, 1.05], [-0.85, 0.55, -0.25, 1.1], [0.15, 1.65, -0.2, 1.0]].map((b, i) => (
+      <group ref={sway} position={[0, o.height * 0.72, 0]}>
+        {[[0, 0.75, 0, 1.05], [0.65, 0.38, 0.22, 0.75], [-0.6, 0.45, -0.18, 0.8], [0.1, 1.3, -0.15, 0.72]].map((b, i) => (
           <mesh key={i} position={[b[0], b[1], b[2]]} castShadow>
             <icosahedronGeometry args={[b[3], 1]} />
             <meshStandardMaterial color={i % 2 ? '#527f42' : '#406e35'} roughness={1} flatShading />
@@ -381,11 +390,11 @@ function FoodMesh({ pos, id }: { pos: Vec3; id: number }) {
   return (
     <group position={pos}>
       <mesh position={[0, -0.14, 0]} castShadow receiveShadow>
-        <cylinderGeometry args={[0.42, 0.46, 0.16, 20]} />
+        <cylinderGeometry args={[0.34, 0.37, 0.14, 18]} />
         <meshStandardMaterial color="#e8862e" roughness={0.55} />
       </mesh>
       <mesh position={[0, -0.04, 0]}>
-        <cylinderGeometry args={[0.36, 0.36, 0.05, 20]} />
+        <cylinderGeometry args={[0.29, 0.29, 0.05, 18]} />
         <meshStandardMaterial color="#f6c453" roughness={0.4} />
       </mesh>
       <mesh position={[0.12, 0.05, 0.08]}>
@@ -413,7 +422,7 @@ function ThreatMesh() {
   return <>
     <group ref={ref}>
       <mesh castShadow>
-        <sphereGeometry args={[0.52, 24, 18]} />
+        <sphereGeometry args={[0.42, 20, 14]} />
         <meshStandardMaterial color="#33302e" roughness={0.6} />
       </mesh>
       <mesh position={[0, -0.08, -0.55]} rotation={[-Math.PI / 2.4, 0, 0]} castShadow>
@@ -441,8 +450,8 @@ export default function FlyEnvironment() {
   const lightOn = useSimStore(s => s.lightOn)
   useEffect(() => { document.title = 'Fly-LLM-Brain — outdoor Drosophila simulator' }, [])
   return (
-    <Canvas shadows dpr={[1, 1.75]} camera={{ position: [4.5, 3.4, 11], fov: 48 }} gl={{ antialias: true }}>
-      <fog attach="fog" args={['#cfe0e4', 26, 78]} />
+    <Canvas shadows dpr={[1, 1.5]} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
+      <fog attach="fog" args={['#cfe0e4', 38, 105]} />
       <Sky />
       <ambientLight intensity={lightOn ? 0.55 : 0.3} />
       <hemisphereLight args={['#bcd9ea', '#5d7a4a', lightOn ? 0.75 : 0.4]} />
@@ -450,9 +459,9 @@ export default function FlyEnvironment() {
         position={lightOn ? [16, 22, 9] : [-12, 14, -8]}
         intensity={lightOn ? 2.5 : 0.65}
         castShadow
-        shadow-mapSize={[2048, 2048]}
-        shadow-camera-left={-20} shadow-camera-right={20}
-        shadow-camera-top={20} shadow-camera-bottom={-20}
+        shadow-mapSize={[1024, 1024]}
+        shadow-camera-left={-16} shadow-camera-right={16}
+        shadow-camera-top={16} shadow-camera-bottom={-16}
         shadow-camera-far={60}
       />
       <Terrain />

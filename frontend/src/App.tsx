@@ -5,8 +5,8 @@ import { connectBackend } from './services/api'
 import { simRef, useSimStore, type CameraMode, type PlacementMode } from './store/useSimStore'
 import { createSim } from './sim/engine'
 
-const btn = 'border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
-const btnActive = 'border border-[#17211c] bg-[#17211c] px-2.5 py-1.5 font-mono text-[11px] font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
+const btn = 'shrink-0 border border-[#17211c] bg-white px-2 py-1.5 font-mono text-[10.5px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
+const btnActive = 'shrink-0 border border-[#17211c] bg-[#17211c] px-2 py-1.5 font-mono text-[10.5px] font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
 
 export default function App() {
   const paused = useSimStore(s => s.paused)
@@ -50,9 +50,12 @@ export default function App() {
         <Suspense fallback={<div className="flex h-full items-center justify-center font-mono text-sm">Loading meadow…</div>}>
           <FlyEnvironment />
         </Suspense>
-        <div className="absolute left-3 top-3 border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold">
-          OPEN MEADOW · no walls
-          {placement !== 'none' && <span className="text-[#b96a1e]"> — click terrain to place {placement}</span>}
+        <div className="absolute left-3 top-3 flex items-center gap-2 border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold">
+          <span>OPEN MEADOW</span>
+          {placement !== 'none' && <span className="text-[#b96a1e]">click terrain → {placement}</span>}
+          <button className="cursor-pointer underline decoration-dotted underline-offset-2" onClick={toggleLight}>
+            {lightOn ? 'Sun on' : 'Sun low'}
+          </button>
         </div>
         <div className="absolute right-3 top-3 flex border border-[#17211c] bg-white" role="group" aria-label="Camera mode">
           {cams.map(([m, label]) => (
@@ -62,17 +65,16 @@ export default function App() {
             </button>
           ))}
         </div>
-        <div className="absolute bottom-3 left-1/2 flex max-w-[97%] -translate-x-1/2 flex-wrap justify-center gap-1.5">
-          {placeBtn('food', 'Place Food')}
-          {placeBtn('obstacle', 'Place Obstacle')}
-          {placeBtn('threat', 'Place Threat')}
-          <button className={btn} onClick={() => triggerThreat()}>Looming Threat</button>
-          <button className={btn} onClick={dropFood}>Drop Food</button>
-          <button className={btn} onClick={addObstacle}>+ Obstacle</button>
-          <button className={btn} onClick={removeObstacle}>− Obstacle</button>
-          <button className={btn} onClick={toggleLight}>{lightOn ? 'Sun: On' : 'Sun: Low'}</button>
+        <div className="absolute bottom-3 left-1/2 flex max-w-[98%] -translate-x-1/2 flex-nowrap justify-start gap-1 overflow-x-auto pb-0.5">
+          {placeBtn('food', '＋ Food')}
+          {placeBtn('obstacle', '＋ Obstacle')}
+          {placeBtn('threat', '＋ Threat')}
+          <button className={btn} onClick={() => triggerThreat()}>⚠ Looming</button>
+          <button className={btn} onClick={dropFood}>Drop food</button>
+          <button className={btn} onClick={addObstacle}>+Obs</button>
+          <button className={btn} onClick={removeObstacle}>−Obs</button>
           <button className={btn} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
-          <button className={btn} onClick={resetFly}>Reset Fly</button>
+          <button className={btn} onClick={resetFly}>Reset</button>
         </div>
       </section>
       <aside className="min-w-[280px] flex-[2] border-l border-[#17211c]" aria-label="Brain signal and LLM reasoning board">

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import {
-  createSim, initialPopulation, seedGenome, terrainHeight,
+  createSim, initialPopulation, pushOutXZ, seedGenome, terrainHeight,
   type FlightState, type Food, type Genome, type Motor, type Obstacle,
   type ObstacleKind, type Sensory, type SimState, type Vec3,
 } from '../sim/engine'
@@ -48,16 +48,16 @@ const ob = (kind: ObstacleKind, x: number, z: number, radius: number, height: nu
 function defaultObstacles(): Obstacle[] {
   nextId = 1
   return [
-    ob('post', -4.5, -2, 0.14, 1.5), ob('post', -3, -2.4, 0.14, 1.5),
-    ob('post', -1.5, -2.8, 0.14, 1.5), ob('post', 0, -3.1, 0.14, 1.5),
-    ob('post', 1.5, -3.3, 0.14, 1.5), ob('post', 3, -3.4, 0.14, 1.5),
-    ob('rock', 2.6, 1.8, 0.85, 0.8), ob('rock', -3.4, 2.6, 0.65, 0.6),
-    ob('rock', 5.5, -5.5, 1.1, 1.0), ob('rock', -6.5, -4, 0.9, 0.75),
-    ob('bush', -2.2, -5.5, 0.95, 1.25), ob('bush', 4.2, 3.4, 1.05, 1.35),
-    ob('bush', -5.8, 0.5, 0.85, 1.1), ob('bush', 7, 0.5, 1.15, 1.45),
-    ob('tree', -7.5, -7, 0.42, 5.2), ob('tree', 8.5, -6, 0.48, 5.8),
-    ob('tree', -9, 4.5, 0.45, 5.4), ob('tree', 9.5, 5, 0.4, 4.8),
-    ob('tree', 0.5, -10.5, 0.5, 6.0),
+    ob('post', -4.5, -3.2, 0.11, 1.2), ob('post', -3, -3.5, 0.11, 1.2),
+    ob('post', -1.5, -3.8, 0.11, 1.2), ob('post', 0, -4, 0.11, 1.2),
+    ob('post', 1.5, -4.2, 0.11, 1.2), ob('post', 3, -4.3, 0.11, 1.2),
+    ob('rock', 3.4, 1.6, 0.55, 0.55), ob('rock', -4.2, 2.8, 0.45, 0.45),
+    ob('rock', 6.5, -6, 0.75, 0.7), ob('rock', -7.5, -4.5, 0.65, 0.55),
+    ob('bush', -3.2, -6.5, 0.65, 0.9), ob('bush', 5.2, 4.2, 0.7, 0.95),
+    ob('bush', -7, 0.5, 0.6, 0.85), ob('bush', 8.5, 0.5, 0.8, 1.05),
+    ob('tree', -9.5, -8.5, 0.34, 6.2), ob('tree', 10.5, -7, 0.38, 6.6),
+    ob('tree', -11, 5.5, 0.36, 6.4), ob('tree', 11.5, 6, 0.33, 5.9),
+    ob('tree', 0.5, -13, 0.4, 6.8),
     ob('branch', 1.2, 4.6, 0.55, 0.35), ob('branch', -4.8, -6.8, 0.6, 0.35),
     ob('flower', -1.8, 3.2, 0.3, 0.55), ob('flower', 3.6, -1.2, 0.3, 0.55),
     ob('flower', -6, 5.5, 0.35, 0.6), ob('flower', 6.2, 6.8, 0.35, 0.6),
@@ -106,9 +106,13 @@ export const useSimStore = create<SimStore>((set, get) => ({
   lightOn: true, threatActive: false, placement: 'none',
   training: { ...trainingRef },
   setTelemetry: (p) => set(s => {
-    const changed = p.state !== s.state
+    // Dedupe: state flapping (AVOIDING↔FORAGING) used to spam the log.
+    // Log at most one event per ~2.5s, except escapes/landings.
+    const lastTick = s.events[0]?.tick ?? -999
+    const urgent = p.state === 'EVADING' || p.state === 'LANDED'
+    const changed = p.state !== s.state && (urgent || p.tick - lastTick >= 25)
     const events = changed
-      ? [{ tick: p.tick, text: `t=${p.tick} | ${p.llm.prompt_summary} → ${p.state}` }, ...s.events].slice(0, 8)
+      ? [{ tick: p.tick, text: `t=${p.tick} | ${p.llm.prompt_summary} → ${p.state}` }, ...s.events].slice(0, 5)
       : s.events
     return {
       tick: p.tick, state: p.state, sensory: p.sensory, motor: p.motor, llm: p.llm, events,
@@ -120,13 +124,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
   placeAt: (point) => {
     const mode = get().placement
     if (mode === 'none') return
+    point = pushOutXZ(point, simRef.sim.pos, 2.6) // never spawn on the fly/camera
     const y = terrainHeight(point[0], point[2])
     if (mode === 'food') {
       set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [point[0], y + 0.32, point[2]] as Vec3 }] }))
     } else if (mode === 'obstacle') {
       const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'branch']
       const kind = kinds[nextId % kinds.length]
-      const dims: Record<string, [number, number]> = { rock: [0.8, 0.75], bush: [0.95, 1.25], post: [0.14, 1.5], branch: [0.55, 0.35] }
+      const dims: Record<string, [number, number]> = { rock: [0.55, 0.55], bush: [0.65, 0.9], post: [0.11, 1.2], branch: [0.45, 0.3] }
       const [radius, height] = dims[kind]
       set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [point[0], y, point[2]] as Vec3, radius, height }] }))
     } else if (mode === 'threat') {
@@ -135,11 +140,11 @@ export const useSimStore = create<SimStore>((set, get) => ({
     set({ placement: 'none' })
   },
   addObstacle: () => {
-    const a = Math.random() * Math.PI * 2, r = 3.5 + Math.random() * 4
-    const x = Math.cos(a) * r, z = Math.sin(a) * r
-    const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'tree']
+    const a = Math.random() * Math.PI * 2, r = 5 + Math.random() * 5
+    const [x, , z] = pushOutXZ([Math.cos(a) * r, 0, Math.sin(a) * r], simRef.sim.pos, 4)
+    const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'flower']
     const kind = kinds[nextId % kinds.length]
-    const dims: Record<string, [number, number]> = { rock: [0.85, 0.8], bush: [1, 1.3], post: [0.14, 1.5], tree: [0.45, 5.4] }
+    const dims: Record<string, [number, number]> = { rock: [0.55, 0.55], bush: [0.65, 0.9], post: [0.11, 1.2], flower: [0.25, 0.5] }
     const [radius, height] = dims[kind]
     set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [x, terrainHeight(x, z), z] as Vec3, radius, height }] }))
   },
@@ -157,8 +162,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
     set({ threatActive: true })
   },
   dropFood: () => {
-    const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 3.5
-    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    const a = Math.random() * Math.PI * 2, r = 4.5 + Math.random() * 3.5
+    const [x, , z] = pushOutXZ([Math.cos(a) * r, 0, Math.sin(a) * r], simRef.sim.pos, 3.5)
     set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [x, terrainHeight(x, z) + 0.32, z] as Vec3 }] }))
   },
   togglePause: () => set(s => ({ paused: !s.paused })),
