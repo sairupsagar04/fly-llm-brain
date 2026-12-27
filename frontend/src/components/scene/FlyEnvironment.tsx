@@ -5,7 +5,8 @@ import * as THREE from 'three'
 import FlyModel from './FlyModel'
 import { simRef, trainingRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
 import {
-  clearCameraPosition, createSim, mulberry32, stepSim, terrainHeight,
+  RAY_OFFSETS, RAY_RANGE, castVisionRays, clearCameraPosition, createSim,
+  mulberry32, stepSim, terrainHeight,
   type Env, type LocalControlMode, type Obstacle,
 } from '../../sim/engine'
 import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
@@ -389,7 +390,7 @@ function FoodMesh({ pos, id }: { pos: Vec3; id: number }) {
   const plume = useRef<THREE.Points>(null!)
   const geo = useMemo(() => {
     const rng = mulberry32(id * 31 + 5)
-    const n = 46
+    const n = 72
     const arr = new Float32Array(n * 3)
     for (let i = 0; i < n; i++) {
       arr[i * 3] = (rng() - 0.5) * 0.5
@@ -426,7 +427,7 @@ function FoodMesh({ pos, id }: { pos: Vec3; id: number }) {
         <meshStandardMaterial color="#fff3d6" roughness={0.15} transparent opacity={0.85} />
       </mesh>
       <points ref={plume} geometry={geo}>
-        <pointsMaterial color="#f2a541" size={0.07} transparent opacity={0.55} depthWrite={false} />
+        <pointsMaterial color="#f2a541" size={0.17} transparent opacity={0.32} depthWrite={false} blending={THREE.AdditiveBlending} sizeAttenuation />
       </points>
     </group>
   )
@@ -467,6 +468,69 @@ function ThreatMesh() {
   </>
 }
 
+
+/**
+ * Diegetic compound-eye sightlines: the same 7 analytic rays the
+ * engine senses with, drawn from the head. Cyan = clear, amber =
+ * obstacle in range (line stops at the hit), red = threat vector.
+ * Geometry buffers are preallocated and rewritten in useFrame —
+ * no React state, no per-frame allocation beyond scratch vectors.
+ */
+function Sightlines() {
+  const showRays = useSimStore(s => s.showRays)
+  const threatActive = useSimStore(s => s.threatActive)
+  const { geo, threatGeo } = useMemo(() => {
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(7 * 2 * 3), 3))
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(7 * 2 * 3), 3))
+    const threatGeo = new THREE.BufferGeometry()
+    threatGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(2 * 3), 3))
+    return { geo, threatGeo }
+  }, [])
+  const clear = useMemo(() => new THREE.Color('#35c4dc'), [])
+  const hit = useMemo(() => new THREE.Color('#e8a33d'), [])
+  useFrame(() => {
+    const st = simRef.sim
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    const col = geo.attributes.color as THREE.BufferAttribute
+    // backend ticks carry ray_distances; browser fallback senses locally
+    const telem = useSimStore.getState().sensory.ray_distances
+    const rays = telem.length === 7 ? telem
+      : castVisionRays(st.pos, st.heading, useSimStore.getState().obstacles)
+    const ox = st.pos[0] + Math.sin(st.heading) * 0.35
+    const oy = st.pos[1] + 0.05
+    const oz = st.pos[2] - Math.cos(st.heading) * 0.35
+    RAY_OFFSETS.forEach((off, i) => {
+      const d = rays[i]
+      const len = Number.isFinite(d) ? Math.min(d, RAY_RANGE) : RAY_RANGE
+      const h = st.heading + off
+      pos.setXYZ(i * 2, ox, oy, oz)
+      pos.setXYZ(i * 2 + 1,
+        ox + Math.sin(h) * len, oy - len * 0.06, oz - Math.cos(h) * len)
+      const c = Number.isFinite(d) ? hit : clear
+      const fade = Number.isFinite(d) ? 0.95 : 0.28
+      col.setXYZ(i * 2, c.r * fade, c.g * fade, c.b * fade)
+      col.setXYZ(i * 2 + 1, c.r * fade * 0.35, c.g * fade * 0.35, c.b * fade * 0.35)
+    })
+    pos.needsUpdate = true; col.needsUpdate = true
+    const tp = threatGeo.attributes.position as THREE.BufferAttribute
+    tp.setXYZ(0, st.pos[0], st.pos[1], st.pos[2])
+    tp.setXYZ(1, simRef.threatFrom[0], simRef.threatFrom[1], simRef.threatFrom[2])
+    tp.needsUpdate = true
+  })
+  if (!showRays) return null
+  return <>
+    <lineSegments geometry={geo} frustumCulled={false} renderOrder={50}>
+      <lineBasicMaterial vertexColors transparent opacity={0.85} depthWrite={false} />
+    </lineSegments>
+    {threatActive && (
+      <lineSegments geometry={threatGeo} frustumCulled={false} renderOrder={51}>
+        <lineBasicMaterial color="#e5484d" transparent opacity={0.9} depthWrite={false} />
+      </lineSegments>
+    )}
+  </>
+}
+
 export default function FlyEnvironment() {
   const obstacles = useSimStore(s => s.obstacles)
   const foods = useSimStore(s => s.foods)
@@ -495,6 +559,7 @@ export default function FlyEnvironment() {
       {foods.map(f => <FoodMesh key={f.id} id={f.id} pos={f.pos} />)}
       {threatActive && <ThreatMesh />}
       <FlyModel />
+      <Sightlines />
       <MockEngine />
       <CameraRig />
     </Canvas>

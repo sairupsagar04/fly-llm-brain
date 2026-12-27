@@ -10,6 +10,7 @@ export default function FlyModel(){
   const wingL=useRef<THREE.Group>(null!), wingR=useRef<THREE.Group>(null!)
   const legs=useRef<(THREE.Group|null)[]>([])
   const ring=useRef<THREE.Mesh>(null!)
+  const shadow=useRef<THREE.Mesh>(null!)
   const wingGeo=useMemo(()=>{
     const s=new THREE.Shape(); s.moveTo(0,0); s.quadraticCurveTo(0.5,0.2,0.78,0.03); s.quadraticCurveTo(0.48,-0.17,0,0)
     return new THREE.ShapeGeometry(s,12)
@@ -36,14 +37,31 @@ export default function FlyModel(){
     const flap=st.landed?Math.sin(t*3)*0.06:Math.sin(t*(55+st.wing_speed*45))*(0.55+st.wing_speed*0.35)
     wingL.current.rotation.z=0.25+flap; wingR.current.rotation.z=-0.25-flap
     legs.current.forEach((l,i)=>{ if(l) l.rotation.x=Math.sin(t*7+i*1.7)*0.12*(1-speed*0.3) })
-    // ground locator ring so the fly is findable even behind foliage
-    if(ring.current) ring.current.position.y=(terrainHeight(st.pos[0],st.pos[2])+0.04-st.pos[1])/0.62
+    // ground locator ring + contact shadow: altitude/touchdown anchor.
+    // Shadow tightens and darkens as the fly descends; ring pulses landed.
+    const groundY=(terrainHeight(st.pos[0],st.pos[2])+0.04-st.pos[1])/0.62
+    if(ring.current){
+      ring.current.position.y=groundY
+      const pulse=st.landed?1+Math.sin(t*4)*0.12:1
+      ring.current.scale.setScalar(pulse)
+    }
+    if(shadow.current){
+      shadow.current.position.y=groundY-0.012
+      const alt=Math.max(0,st.pos[1]-terrainHeight(st.pos[0],st.pos[2]))
+      const k=Math.min(1,alt/3.2)
+      shadow.current.scale.setScalar(1.5-k*0.85)
+      ;(shadow.current.material as THREE.MeshBasicMaterial).opacity=0.42-k*0.3
+    }
   })
   const legPos:[number,number,number][]=[[-0.14,-0.1,-0.18],[0.14,-0.1,-0.18],[-0.17,-0.1,0],[0.17,-0.1,0],[-0.14,-0.1,0.2],[0.14,-0.1,0.2]]
   return <group ref={root} scale={0.62}>
+    <mesh ref={shadow} rotation={[-Math.PI/2,0,0]} renderOrder={2}>
+      <circleGeometry args={[0.5,28]}/>
+      <meshBasicMaterial color="#0a1408" transparent opacity={0.4} depthWrite={false}/>
+    </mesh>
     <mesh ref={ring} rotation={[-Math.PI/2,0,0]} renderOrder={999}>
       <ringGeometry args={[0.55,0.68,40]}/>
-      <meshBasicMaterial color="#ffffff" transparent opacity={0.4} depthTest={false}/>
+      <meshBasicMaterial color="#35c4dc" transparent opacity={0.55} depthTest={false}/>
     </mesh>
     <group ref={body}>
       {/* head + compound eyes */}

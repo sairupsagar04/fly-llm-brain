@@ -1,6 +1,6 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
 import { useState } from 'react'
-import { backendRef, useSimStore } from '../../store/useSimStore'
+import { backendRef, useSimStore, type ControlMode } from '../../store/useSimStore'
 import { Bar, Button, Chip, Notice, Section, Segmented, Stat } from '../../ui/primitives'
 import { tokens } from '../../ui/tokens'
 
@@ -28,15 +28,17 @@ export default function BrainBoard() {
   const tick = useSimStore(s => s.tick), state = useSimStore(s => s.state), llm = useSimStore(s => s.llm)
   const events = useSimStore(s => s.events), connection = useSimStore(s => s.connection)
   const sensory = useSimStore(s => s.sensory), training = useSimStore(s => s.training)
-  const setTraining = useSimStore(s => s.setTraining)
   const health = useSimStore(s => s.health)
   const controlMode = useSimStore(s => s.controlMode)
   const [scenario, setScenario] = useState('')
   const live = connection === 'connected' || connection === 'connectome-only'
-  const connLabel = connection === 'connected' ? '● Connected (backend + LLM)'
-    : connection === 'connectome-only' ? '● Connectome-only (LLM offline)'
-    : connection === 'connecting' ? '○ Connecting…' : '○ Browser fallback'
-  const speedValue = training.enabled ? String(training.speed) : 'live'
+  const connPill = connection === 'connected'
+    ? { cls: 'is-live', label: 'LIVE CONNECTOME' }
+    : connection === 'connectome-only'
+      ? { cls: 'is-connectome', label: 'CONNECTOME-ONLY' }
+      : connection === 'connecting'
+        ? { cls: 'is-reconnecting', label: 'RECONNECTING' }
+        : { cls: 'is-mock', label: 'MOCK / BROWSER MLP' }
   return (
     <div className="ledger">
       <header className="ledger-header">
@@ -48,8 +50,22 @@ export default function BrainBoard() {
           <span className={`state-badge badge-${state}`}>{state}</span>
         </div>
         <div className="ledger-meta">
-          <span>{connLabel}</span>
+          <span className="status-pills">
+            <span className={`status-pill ${connPill.cls}`}>{connPill.label}</span>
+            <span className={`status-pill ${llm.status === 'ok' ? 'is-live' : ''}`}>
+              LLM {llm.status.toUpperCase()}
+            </span>
+          </span>
           <span>tick {tick}</span>
+        </div>
+        <div className="mode-row">
+          <Segmented label="Control mode" tone="accent" value={controlMode}
+            onChange={m => useSimStore.getState().setControlMode(m)}
+            options={[['connectome_rate', 'Connectome Rate'],
+              ['connectome_spiking', 'Connectome Spiking'],
+              ['evolved_mlp', 'Evolved MLP (No Reflexes)'],
+              ['reflex_baseline', 'Reflex Baseline']] as
+              readonly (readonly [ControlMode, string])[]} />
         </div>
         <p className="ledger-note">
           mode <b>{controlMode}</b>
@@ -72,14 +88,7 @@ export default function BrainBoard() {
       </header>
 
       <Section label="Training"
-        title={training.enabled ? `TRAINING ${training.speed}x` : 'LIVE'}
-        aside={
-          <Segmented label="Simulation speed" value={speedValue}
-            options={[['1', '1x'], ['5', '5x'], ['20', '20x'], ['live', 'Live']] as const}
-            onChange={v => v === 'live'
-              ? setTraining({ enabled: false })
-              : setTraining({ enabled: true, speed: Number(v) as 1 | 5 | 20 })} />
-        }>
+        title={training.enabled ? `TRAINING ${training.speed}x` : 'LIVE'}>
         <div className="stat-grid">
           <Stat k="ep" v={training.episode} />
           <Stat k="gen" v={training.generation} />
@@ -104,6 +113,8 @@ export default function BrainBoard() {
           <Bar label="ODOR L" v={sensory.odor_left} color={tokens.amber} />
           <Bar label="ODOR R" v={sensory.odor_right} color={tokens.amber} />
           <Bar label="LOOMING" v={sensory.looming} color={tokens.danger} />
+          <Bar label="GROUND" v={sensory.ground} color={tokens.brown} />
+          <Bar label="LIGHT" v={sensory.light} color={tokens.amber} />
         </div>
       </Section>
 

@@ -12,7 +12,7 @@ let pending: ((r: EvolveResult) => void) | null = null
 function getWorker(): Worker | null {
   if (worker) return worker
   try {
-    worker = new Worker(new URL('./evolution.worker.ts', import.meta.url),
+    worker = new Worker(new URL('../workers/evoWorker.ts', import.meta.url),
                         { type: 'module' })
     worker.onmessage = (e: MessageEvent) => {
       const m = e.data

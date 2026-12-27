@@ -111,6 +111,7 @@ interface SimStore {
   pathways: Pathways | null
   health: BackendHealth | null
   lightOn: boolean; threatActive: boolean; placement: PlacementMode
+  showRays: boolean; toggleRays: () => void
   training: TrainingInfo
   setTelemetry: (p: TickPayload) => void
   setConnection: (c: ConnectionState) => void
@@ -140,7 +141,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   obstacles: defaultObstacles(), foods: defaultFoods(),
   paused: false, cameraMode: 'chase', connection: 'connecting',
   source: 'auto', controlMode: 'connectome_rate', pathways: null, health: null,
-  lightOn: true, threatActive: false, placement: 'none',
+  lightOn: true, threatActive: false, placement: 'none', showRays: true,
   training: { ...trainingRef },
   setTelemetry: (p) => set(s => {
     // Dedupe: state flapping (AVOIDING↔FORAGING) used to spam the log.
@@ -167,6 +168,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
     sendMut({ type: 'set_mode', mode: controlMode }); set({ controlMode }) },
   setHealth: (health) => set({ health }),
   setPlacement: (placement) => set({ placement }),
+  toggleRays: () => set(s => ({ showRays: !s.showRays })),
   placeAt: (point) => {
     const mode = get().placement
     if (mode === 'none') return
