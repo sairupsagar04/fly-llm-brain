@@ -114,30 +114,46 @@ function CameraRig() {
   const mode = useSimStore(s => s.cameraMode)
   const { camera } = useThree()
   const v = useRef(new THREE.Vector3())
-  useFrame((_, dt) => {
+  const look = useRef(new THREE.Vector3(0, 1.6, 0))
+  const camHeading = useRef(0.3)
+  const init = useRef(false)
+  useFrame((_, rawDt) => {
     if (mode === 'orbit') return
+    const dt = Math.min(rawDt, 1 / 30) // frame hitch must not snap the camera
     const st = simRef.sim
     const p = new THREE.Vector3(...st.pos)
+    // camera heading follows the fly lazily (shortest-arc), so saccades
+    // and avoidance banks do not whip the whole world around
+    let dh = st.heading - camHeading.current
+    dh = Math.atan2(Math.sin(dh), Math.cos(dh))
+    camHeading.current += dh * (1 - Math.exp(-2.1 * dt))
+    const h = camHeading.current
     if (mode === 'chase') {
-      // Wider 3/4 chase (was 3.6m dead-behind: fly filled frame, camera
-      // clipped inside bushes). Analytic clearance vs obstacle cylinders.
       const back = new THREE.Vector3(
-        -Math.sin(st.heading) * 6.4 + Math.cos(st.heading) * 1.1, 2.6,
-        Math.cos(st.heading) * 6.4 + Math.sin(st.heading) * 1.1)
+        -Math.sin(h) * 6.8 + Math.cos(h) * 1.0, 2.7,
+        Math.cos(h) * 6.8 + Math.sin(h) * 1.0)
       const desired = p.clone().add(back)
+      desired.y = Math.max(desired.y, terrainHeight(desired.x, desired.z) + 1.15)
       const clear = clearCameraPosition(st.pos, [desired.x, desired.y, desired.z],
         useSimStore.getState().obstacles)
-      v.current.set(clear[0], clear[1], clear[2])
-      camera.position.lerp(v.current, 1 - Math.exp(-4.5 * dt))
-      // look slightly ahead of the fly so it sits lower-third, world visible
-      camera.lookAt(p.x + Math.sin(st.heading) * 1.6, p.y + 0.15, p.z - Math.cos(st.heading) * 1.6)
+      v.current.set(clear[0], Math.max(clear[1], terrainHeight(clear[0], clear[2]) + 1.0), clear[2])
+      if (!init.current) { camera.position.copy(v.current); look.current.copy(p); init.current = true }
+      camera.position.lerp(v.current, 1 - Math.exp(-2.9 * dt))
+      const lookTarget = new THREE.Vector3(
+        p.x + Math.sin(h) * 1.3, p.y + 0.1, p.z - Math.cos(h) * 1.3)
+      look.current.lerp(lookTarget, 1 - Math.exp(-3.6 * dt))
+      camera.lookAt(look.current)
     } else {
-      camera.position.copy(p).add(new THREE.Vector3(Math.sin(st.heading) * 0.5, 0.14, -Math.cos(st.heading) * 0.5))
-      camera.lookAt(p.clone().add(new THREE.Vector3(Math.sin(st.heading) * 5, -st.pitch * 2, -Math.cos(st.heading) * 5)))
+      const eye = p.clone().add(new THREE.Vector3(Math.sin(h) * 0.5, 0.16, -Math.cos(h) * 0.5))
+      camera.position.lerp(eye, 1 - Math.exp(-7 * dt))
+      const lookTarget = p.clone().add(new THREE.Vector3(
+        Math.sin(h) * 5, -st.pitch * 1.4, -Math.cos(h) * 5))
+      look.current.lerp(lookTarget, 1 - Math.exp(-4.5 * dt))
+      camera.lookAt(look.current)
     }
   })
   return mode === 'orbit'
-    ? <OrbitControls makeDefault target={[0, 1.2, 0]} maxDistance={42} minDistance={1.5} maxPolarAngle={Math.PI * 0.495} />
+    ? <OrbitControls makeDefault target={[0, 1.2, 0]} maxDistance={42} minDistance={1.5} maxPolarAngle={Math.PI * 0.495} enableDamping dampingFactor={0.08} />
     : null
 }
 

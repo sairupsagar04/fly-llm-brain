@@ -6,7 +6,7 @@ export function Bar({ label, v, color = '#0e7c9c' }: { label: string; v: number;
     <div className="flex items-center gap-2">
       <span className="w-[52px] shrink-0">{label}</span>
       <span className="h-2.5 flex-1 border border-[#17211c] bg-white">
-        <span className="block h-full" style={{ width: `${pct}%`, background: color }} />
+        <span className="block h-full" style={{ width: `${pct}%`, background: color, transition: 'width 180ms linear' }} />
       </span>
       <span className="w-8 text-right">{v.toFixed(2)}</span>
     </div>

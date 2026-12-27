@@ -14,14 +14,25 @@ export default function FlyModel(){
     const s=new THREE.Shape(); s.moveTo(0,0); s.quadraticCurveTo(0.5,0.2,0.78,0.03); s.quadraticCurveTo(0.48,-0.17,0,0)
     return new THREE.ShapeGeometry(s,12)
   },[])
-  useFrame(({clock})=>{
+  const vis=useRef({pos:new THREE.Vector3(0,1.6,6),heading:0.3,pitch:0,roll:0,init:false})
+  useFrame(({clock},rawDt)=>{
     const t=clock.elapsedTime
     const st=simRef.sim
-    root.current.position.set(...st.pos)
-    root.current.rotation.y=st.heading
+    const dt=Math.min(rawDt,1/30)
+    const v=vis.current
+    if(!v.init){v.pos.set(...st.pos);v.heading=st.heading;v.init=true}
+    // teleport/reset guard: snap only on a genuine jump, damp otherwise
+    if(v.pos.distanceTo(new THREE.Vector3(...st.pos))>4) v.pos.set(...st.pos)
+    else v.pos.lerp(new THREE.Vector3(...st.pos),1-Math.exp(-14*dt))
+    let dh=st.heading-v.heading; dh=Math.atan2(Math.sin(dh),Math.cos(dh))
+    v.heading+=dh*(1-Math.exp(-10*dt))
+    v.pitch+=(st.pitch-v.pitch)*(1-Math.exp(-8*dt))
+    v.roll+=(st.roll-v.roll)*(1-Math.exp(-8*dt))
+    root.current.position.copy(v.pos)
+    root.current.rotation.y=v.heading
     const speed=Math.hypot(st.vel[0],st.vel[2])
-    body.current.rotation.set(st.pitch,0,st.roll)
-    body.current.position.y=Math.sin(t*9)*0.012
+    body.current.rotation.set(v.pitch,0,v.roll)
+    body.current.position.y=Math.sin(t*9)*0.006
     const flap=st.landed?Math.sin(t*3)*0.06:Math.sin(t*(55+st.wing_speed*45))*(0.55+st.wing_speed*0.35)
     wingL.current.rotation.z=0.25+flap; wingR.current.rotation.z=-0.25-flap
     legs.current.forEach((l,i)=>{ if(l) l.rotation.x=Math.sin(t*7+i*1.7)*0.12*(1-speed*0.3) })

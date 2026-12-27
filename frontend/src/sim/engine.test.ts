@@ -223,3 +223,32 @@ describe('control modes (separated, no silent reflex override)', () => {
     expect(p!.mode).toBe('connectome_rate')
   })
 })
+
+describe('stability (video jitter/flip/ground-clip regression)', () => {
+  it('turn rate, roll and pitch stay bounded under threat + obstacles', () => {
+    const st = createSim(7, [0, 1.4, 6])
+    const e = env({ obstacles: [rock(0, 2), rock(2, 0), rock(-2, 3)], threat: [0, 1.6, 9] })
+    let maxTurn = 0, maxRoll = 0, maxPitch = 0, prevHeading = st.heading, maxStep = 0
+    for (let i = 0; i < 60 * 12; i++) {
+      stepSim(st, e, seedGenome(), 1 / 60)
+      maxTurn = Math.max(maxTurn, Math.abs(st.turnRate))
+      maxRoll = Math.max(maxRoll, Math.abs(st.roll))
+      maxPitch = Math.max(maxPitch, Math.abs(st.pitch))
+      const dh = Math.abs(Math.atan2(Math.sin(st.heading - prevHeading), Math.cos(st.heading - prevHeading)))
+      maxStep = Math.max(maxStep, dh); prevHeading = st.heading
+      expect(st.pos[1]).toBeGreaterThanOrEqual(terrainHeight(st.pos[0], st.pos[2]) + 0.37)
+    }
+    expect(maxTurn).toBeLessThanOrEqual(2.55)
+    expect(maxRoll).toBeLessThanOrEqual(0.61)
+    expect(maxPitch).toBeLessThanOrEqual(0.43)
+    expect(maxStep).toBeLessThan(0.06) // no per-frame heading flips
+  })
+  it('never clips terrain while cruising over slopes', () => {
+    const st = createSim(3, [-14, terrainHeight(-14, 8) + 0.5, 8])
+    for (let i = 0; i < 60 * 20; i++) {
+      stepSim(st, env(), seedGenome(), 1 / 60)
+      expect(st.pos[1] - terrainHeight(st.pos[0], st.pos[2])).toBeGreaterThanOrEqual(0.37)
+      expect(Number.isFinite(st.pos[0] + st.pos[1] + st.pos[2])).toBe(true)
+    }
+  })
+})

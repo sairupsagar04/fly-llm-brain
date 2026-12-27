@@ -68,6 +68,9 @@ class World:
     heading: float = 0.3
     pitch: float = 0.0
     roll: float = 0.0
+    turn_rate: float = 0.0
+    speed_smooth: float = 1.6
+    vy_smooth: float = 0.0
     wing_speed: float = 1.0
     time: float = 0.0
     tick: int = 0
@@ -175,30 +178,43 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
         if world.time >= world.takeoff_at:
             world.landed = False
             world.pos[1] += 0.35
-            world.heading += 2.4
+            world.turn_rate = 1.0  # ease away, no instant flip
         world.state = "LANDED"
         return world.state
-    turn = commands["turn"] * 2.6  # rad/s at full opponent difference
+    turn = commands["turn"] * 1.9  # rad/s at full opponent difference
     # soft world bound (steering home is body physics, not a reflex rule
     # overriding the connectome: it only acts outside the meadow radius)
     if math.hypot(world.pos[0], world.pos[2]) > WORLD_RADIUS - 4:
         home = math.atan2(-world.pos[0], world.pos[2])
         diff = (home - world.heading + math.pi) % (2 * math.pi) - math.pi
-        turn += diff * 1.5
-    world.heading += turn * dt
-    speed = 0.7 + commands["thrust"] * 2.4 + commands["escape"] * 2.6
+        turn += diff * 1.0
+    # stability: accel-limited, damped turn/speed/vy (no tick-rate flipping)
+    desired = _clamp(turn, -2.2, 2.2)
+    limited = world.turn_rate + _clamp(desired - world.turn_rate, -7 * dt, 7 * dt)
+    world.turn_rate += (limited - world.turn_rate) * min(1.0, 1 - math.exp(-7 * dt) + 0.35)
+    turn = world.turn_rate
+    world.heading = math.atan2(math.sin(world.heading + turn * dt),
+                               math.cos(world.heading + turn * dt))
+    speed_t = 0.7 + commands["thrust"] * 2.2 + commands["escape"] * 2.2
+    world.speed_smooth += (_clamp(speed_t, 0.45, 4.4) - world.speed_smooth) * (1 - math.exp(-5 * dt))
+    speed = world.speed_smooth
     ground_y = terrain_height(world.pos[0], world.pos[2])
     cruise_y = ground_y + 1.7
     vy = commands["climb"] * 1.2 + _clamp((cruise_y - world.pos[1]) * 0.8, -0.9, 0.9)
     if sensory["odor"] > 0.55:  # descend toward food when odor is strong
         vy = min(vy, -0.35)
-    if world.pos[1] < ground_y + 0.42:
-        vy = max(vy, 1.0)
+    clearance = world.pos[1] - ground_y
+    if clearance < 0.85 and sensory["odor"] <= 0.55:
+        vy = max(vy, _clamp((0.85 - clearance) * 2.4, 0.35, 1.25))
+    world.vy_smooth += (_clamp(vy, -1.15, 1.7) - world.vy_smooth) * (1 - math.exp(-6 * dt))
+    vy = world.vy_smooth
     fx, fz = math.sin(world.heading), -math.cos(world.heading)
     world.vel = [fx * speed, vy, fz * speed]
     world.pos = [world.pos[0] + world.vel[0] * dt,
-                 _clamp(world.pos[1] + vy * dt, ground_y + 0.2, ground_y + 8),
+                 world.pos[1] + vy * dt,
                  world.pos[2] + world.vel[2] * dt]
+    new_ground = terrain_height(world.pos[0], world.pos[2])  # new xz, not old
+    world.pos[1] = _clamp(world.pos[1], new_ground + 0.38, new_ground + 7)
     # collision push-out (body physics)
     for o in world.obstacles:
         dx, dz = world.pos[0] - o.pos[0], world.pos[2] - o.pos[2]
@@ -216,8 +232,9 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
             world.pos = [f.pos[0], f.pos[1] + 0.22, f.pos[2]]
             world.state = "LANDED"
             return world.state
-    world.pitch = _clamp(-vy * 0.32 - (speed - 1.6) * 0.06, -0.65, 0.65)
-    world.roll = _clamp(-turn * 0.3, -1.05, 1.05)
+    att = 1 - math.exp(-6 * dt)
+    world.pitch += (_clamp(-vy * 0.24 - (speed - 1.6) * 0.04, -0.42, 0.42) - world.pitch) * att
+    world.roll += (_clamp(-turn * 0.26, -0.6, 0.6) - world.roll) * att
     world.wing_speed = _clamp(0.45 + speed * 0.22 + commands["escape"] * 0.5, 0.3, 1.6)
     prox_max = max(sensory["vision_left"], sensory["vision_center"],
                    sensory["vision_right"])

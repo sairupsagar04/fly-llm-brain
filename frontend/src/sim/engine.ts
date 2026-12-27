@@ -195,6 +195,7 @@ export interface SimState {
   landed: boolean; feedUntil: number; takeoffAt: number
   reward: number; collisions: number; landedCount: number
   saccadeAt: number; saccadeTurn: number; castPhase: number
+  turnRate: number; speedSmooth: number; vySmooth: number
   collisionCooldown: number; prevFoodDist: number; progressWindow: number
   windowStart: Vec3; windowTime: number; rng: () => number
   sensory: Sensory; motor: Motor; lastEvent: string
@@ -208,6 +209,7 @@ export function createSim(seed = 11, start: Vec3 = [0, 1.6, 6]): SimState {
     landed: false, feedUntil: 0, takeoffAt: 0,
     reward: 0, collisions: 0, landedCount: 0,
     saccadeAt: 1 + rng() * 1.5, saccadeTurn: 0, castPhase: rng() * 6.28,
+    turnRate: 0, speedSmooth: 1.6, vySmooth: 0,
     collisionCooldown: 0, prevFoodDist: Infinity, progressWindow: 0,
     windowStart: [...start] as Vec3, windowTime: 0, rng,
     sensory: sense(start, 0.3, { obstacles: [], foods: [], threat: null, lightOn: true }),
@@ -276,7 +278,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
     if (st.time >= st.takeoffAt) {
       st.landed = false
       st.pos[1] += 0.35
-      st.heading += 2.4 // turn away from the food patch
+      st.saccadeTurn = 1.1 // ease away from the food patch (no instant flip)
       st.prevFoodDist = Infinity
       st.lastEvent = 'Fed — taking off again'
     }
@@ -295,14 +297,14 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
     state = 'EVADING'
     escape = clamp(s.looming * 1.35 + pol.escapeBias * 0.2)
     const away = headingTo(env.threat, st.pos)
-    turn += angleDiff(away, st.heading) * 4.5
+    turn += angleDiff(away, st.heading) * 2.4
     speed = 3.4 + escape * 2.2
     vy = 1.6
   } else if (mode !== 'evolved_mlp' && proxMax > 0.52) {
     state = 'AVOIDING'
     // bank away from the closest side; climb over low obstacles
     const sideBias = s.vision_left - s.vision_right
-    turn += sideBias * 5.2 + (Math.abs(sideBias) < 0.08 ? (st.rng() < 0.5 ? -2.6 : 2.6) : 0)
+    turn += sideBias * 2.8 + (Math.abs(sideBias) < 0.08 ? (st.rng() < 0.5 ? -1.3 : 1.3) : 0)
     vy = 1.35
     speed = Math.max(1.4, speed)
   } else if (mode !== 'evolved_mlp' && nf && s.odor > 0.12) {
@@ -314,7 +316,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
     const castAmp = 0.85 * (1 - s.odor)
     const desired = toFood + Math.sin(st.castPhase) * castAmp
       + (s.odor_right - s.odor_left) * 1.6
-    turn += angleDiff(desired, st.heading) * 2.6
+    turn += angleDiff(desired, st.heading) * 1.7
     speed = nf.d < 1.6 ? 0.65 + nf.d * 0.55 : 1.7 + s.odor * 0.8
     const targetY = nf.food.pos[1] + 0.24
     vy = clamp((targetY - st.pos[1]) * 1.8, -1.1, 1.1)
@@ -333,10 +335,10 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
   } else {
     // CRUISING: saccades (sharp brief turns) + hover/dart speed oscillation
     if (mode !== 'evolved_mlp' && st.time >= st.saccadeAt) {
-      st.saccadeTurn = (st.rng() - 0.5) * 5.5
+      st.saccadeTurn = (st.rng() - 0.5) * 2.0
       st.saccadeAt = st.time + 0.9 + st.rng() * 1.8
     }
-    st.saccadeTurn *= Math.exp(-6 * dt)
+    st.saccadeTurn *= Math.exp(-3.2 * dt)
     if (mode !== 'evolved_mlp') turn += st.saccadeTurn + Math.sin(st.time * 0.4) * 0.15
     speed *= 0.82 + 0.3 * Math.sin(st.time * 1.3)
     const cruiseY = groundY + 1.7 + Math.sin(st.time * 0.7) * 0.35
@@ -356,17 +358,32 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
   // soft world bound: steer home, no walls
   const r = Math.hypot(st.pos[0], st.pos[2])
   if (r > WORLD_RADIUS - 4) {
-    turn += angleDiff(headingTo(st.pos, [0, st.pos[1], 0]), st.heading) * 2.2
+    turn += angleDiff(headingTo(st.pos, [0, st.pos[1], 0]), st.heading) * 1.4
   }
-  // ground avoidance reflex
-  if (st.pos[1] < groundY + 0.42) vy = Math.max(vy, 1.15)
+  // ground avoidance: start climbing well before contact, proportional
+  const clearance = st.pos[1] - groundY
+  const landingApproach = state === 'FORAGING' && nf !== null && nf.d < 2.2
+  if (clearance < 0.85 && !landingApproach) vy = Math.max(vy, clamp((0.85 - clearance) * 2.4, 0.35, 1.25))
 
-  turn = clamp(turn, -4.2, 4.2)
-  st.heading += turn * dt
+  // --- stability: desired commands are rate/accel limited and damped ---
+  // (instant turn/velocity/pitch was the visible flipping/jitter)
+  const maxTurn = state === 'EVADING' ? 2.5 : state === 'AVOIDING' ? 2.1 : state === 'FORAGING' ? 1.95 : 1.65
+  const desiredTurn = clamp(turn, -maxTurn, maxTurn)
+  const turnAlpha = 1 - Math.exp(-7 * dt)
+  const accelLimited = st.turnRate + clamp(desiredTurn - st.turnRate, -7 * dt, 7 * dt)
+  st.turnRate += (accelLimited - st.turnRate) * Math.min(1, turnAlpha + 0.35)
+  turn = st.turnRate
+  st.heading = Math.atan2(Math.sin(st.heading + turn * dt), Math.cos(st.heading + turn * dt))
+  st.speedSmooth += (clamp(speed, 0.45, 4.4) - st.speedSmooth) * (1 - Math.exp(-5 * dt))
+  speed = st.speedSmooth
+  st.vySmooth += (clamp(vy, -1.15, 1.7) - st.vySmooth) * (1 - Math.exp(-6 * dt))
+  vy = st.vySmooth
   const fwd = fwdOf(st.heading)
   st.vel = [fwd[0] * speed, vy, fwd[2] * speed]
   st.pos = [st.pos[0] + st.vel[0] * dt, st.pos[1] + vy * dt, st.pos[2] + st.vel[2] * dt]
-  st.pos[1] = clamp(st.pos[1], groundY + 0.2, groundY + 8)
+  // terrain at the NEW xz (old-xz clamp clipped into rising slopes)
+  const newGroundY = terrainHeight(st.pos[0], st.pos[2])
+  st.pos[1] = clamp(st.pos[1], newGroundY + 0.38, newGroundY + 7)
 
   // --- collisions ---
   for (const o of env.obstacles) {
@@ -377,7 +394,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
       const push = (o.radius + 0.18 - dh) || 0.05
       const nx = dh > 0.001 ? dx / dh : 1, nz = dh > 0.001 ? dz / dh : 0
       st.pos[0] += nx * push; st.pos[2] += nz * push
-      st.heading += (nx * fwd[2] - nz * fwd[0] > 0 ? -1.6 : 1.6) * dt * 6
+      st.turnRate += (nx * fwd[2] - nz * fwd[0] > 0 ? -0.9 : 0.9) * dt * 3
       if (st.collisionCooldown <= 0) {
         st.collisions += 1
         st.reward -= 5
@@ -386,7 +403,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
       }
     }
   }
-  if (st.pos[1] <= groundY + 0.21 && vy < -0.4 && st.collisionCooldown <= 0) {
+  if (st.pos[1] <= newGroundY + 0.39 && vy < -0.55 && st.collisionCooldown <= 0) {
     st.collisions += 1
     st.reward -= 5
     st.collisionCooldown = 1.2
@@ -394,8 +411,11 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
   }
 
   st.state = state
-  st.pitch = clamp(-vy * 0.32 - (speed - 1.6) * 0.06, -0.65, 0.65)
-  st.roll = clamp(-turn * 0.3, -1.05, 1.05) // steep bank in escape/avoidance
+  const pitchT = clamp(-vy * 0.24 - (speed - 1.6) * 0.04, -0.42, 0.42)
+  const rollT = clamp(-turn * 0.26, -0.6, 0.6) // banked, never near-flip
+  const attAlpha = 1 - Math.exp(-6 * dt)
+  st.pitch += (pitchT - st.pitch) * attAlpha
+  st.roll += (rollT - st.roll) * attAlpha
   st.wing_speed = clamp(0.45 + speed * 0.22 + escape * 0.5, 0.3, 1.6)
   st.motor = {
     left_turn: clamp(-turn / 3.2), right_turn: clamp(turn / 3.2),
