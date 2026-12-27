@@ -4,9 +4,19 @@ import BrainBoard from './components/panel/BrainBoard'
 import { connectBackend } from './services/api'
 import { backendRef, simRef, useSimStore, type CameraMode, type ControlMode, type PlacementMode, type SourceMode } from './store/useSimStore'
 import { createSim } from './sim/engine'
+import { Button, Segmented } from './ui/primitives'
 
-const btn = 'shrink-0 border border-[#17211c] bg-white px-2 py-1.5 font-mono text-[10.5px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
-const btnActive = 'shrink-0 border border-[#17211c] bg-[#17211c] px-2 py-1.5 font-mono text-[10.5px] font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
+/** Cumulative visual layers for review: ?layer=1..10 (default 10).
+ *  ?freeze=1 pauses on load so layer screenshots are comparable. */
+function layerClasses() {
+  const q = new URLSearchParams(window.location.search)
+  const raw = Number(q.get('layer') ?? 10)
+  const n = Number.isFinite(raw) ? Math.min(10, Math.max(1, Math.trunc(raw))) : 10
+  return {
+    classes: Array.from({ length: n }, (_, i) => `layer-${i + 1}`).join(' '),
+    freeze: q.get('freeze') === '1',
+  }
+}
 
 export default function App() {
   const paused = useSimStore(s => s.paused)
@@ -21,10 +31,10 @@ export default function App() {
   const source = useSimStore(s => s.source)
   const controlMode = useSimStore(s => s.controlMode)
   const clientRef = useRef<ReturnType<typeof connectBackend> | null>(null)
+  const { classes, freeze } = layerClasses()
   useEffect(() => {
     const client = connectBackend(
     p => {
-      // Backend (Option B) drives the fly; keep local sim pose in sync for rendering.
       simRef.sim.pos = p.fly.pos
       simRef.sim.vel = p.fly.vel
       simRef.sim.heading = p.fly.rot[1]
@@ -42,74 +52,65 @@ export default function App() {
     )
     clientRef.current = client
     backendRef.send = client.send
+    if (freeze && !useSimStore.getState().paused) useSimStore.getState().togglePause()
     return () => { backendRef.send = null; client.close() }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
   useEffect(() => { clientRef.current?.setSource(source) }, [source])
 
-  const cams: [CameraMode, string][] = [['chase', 'Follow Fly'], ['orbit', 'Free Orbit'], ['pov', 'Fly-Eye POV']]
+  const cams: readonly (readonly [CameraMode, string])[] = [['chase', 'Follow Fly'], ['orbit', 'Free Orbit'], ['pov', 'Fly-Eye POV']]
   const placeBtn = (mode: PlacementMode, label: string) => (
-    <button key={mode} aria-pressed={placement === mode}
-      className={placement === mode ? btnActive : btn}
+    <Button key={mode} active={placement === mode}
       onClick={() => setPlacement(placement === mode ? 'none' : mode)}>
       {label}
-    </button>
+    </Button>
   )
   return (
-    <main className="flex h-screen w-screen overflow-hidden bg-[#e9ede8]">
-      <section className="relative min-w-0 flex-[8]" aria-label="3D outdoor fly environment">
-        <Suspense fallback={<div className="flex h-full items-center justify-center font-mono text-sm">Loading meadow…</div>}>
+    <main className={`fly-app ${classes}`}>
+      <section className="scene-frame" aria-label="3D outdoor fly environment">
+        <Suspense fallback={<div className="loading-meadow">Loading meadow…</div>}>
           <FlyEnvironment />
         </Suspense>
-        <div className="absolute left-3 top-3 flex items-center gap-2 border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold">
-          <span>OPEN MEADOW</span>
-          {placement !== 'none' && <span className="text-[#b96a1e]">click terrain → {placement}</span>}
-          <button className="cursor-pointer underline decoration-dotted underline-offset-2" onClick={toggleLight}>
+        <div className="plate title-plate">
+          <span className="plate-name">OPEN MEADOW</span>
+          {placement !== 'none' && <span className="plate-hint">click terrain → {placement}</span>}
+          <Button variant="ghost" onClick={toggleLight} aria-pressed={lightOn}>
             {lightOn ? 'Sun on' : 'Sun low'}
-          </button>
+          </Button>
         </div>
-        <div className="absolute right-3 top-3 flex border border-[#17211c] bg-white" role="group" aria-label="Camera mode">
-          {cams.map(([m, label]) => (
-            <button key={m} onClick={() => setCamera(m)} aria-pressed={cameraMode === m}
-              className={`cursor-pointer px-2.5 py-1.5 font-mono text-[11px] font-bold focus-visible:outline-2 focus-visible:outline-[#0e7c9c] ${cameraMode === m ? 'bg-[#17211c] text-white' : 'hover:bg-[#e9ede8]'}`}>
-              {label}
-            </button>
-          ))}
+        <div className="camera-stack">
+          <Segmented label="Camera mode" value={cameraMode} options={cams} onChange={setCamera} />
         </div>
-        <div className="absolute left-3 top-14 flex flex-col gap-1">
-          <div className="flex border border-[#17211c] bg-white" role="group" aria-label="Source">
-            {([['auto', 'Auto'], ['live', 'Live backend'], ['mock', 'Browser fallback']] as [SourceMode, string][]).map(([m, label]) => (
-              <button key={m} aria-pressed={source === m}
-                onClick={() => useSimStore.getState().setSource(m)}
-                className={`cursor-pointer px-2 py-1 font-mono text-[10.5px] font-bold ${source === m ? 'bg-[#17211c] text-white' : 'hover:bg-[#e9ede8]'}`}>
-                {label}
-              </button>
-            ))}
+        <div className="spine">
+          <Segmented label="Source" value={source} onChange={m => useSimStore.getState().setSource(m)}
+            options={[['auto', 'Auto'], ['live', 'Live backend'], ['mock', 'Browser fallback']] as readonly (readonly [SourceMode, string])[]} />
+          <Segmented label="Control mode" tone="accent" value={controlMode}
+            onChange={m => useSimStore.getState().setControlMode(m)}
+            options={[['connectome_rate', 'Connectome (Rate)'], ['connectome_spiking', 'Connectome (Spiking)'],
+               ['evolved_mlp', 'Evolved MLP'], ['reflex_baseline', 'Reflex Baseline']] as readonly (readonly [ControlMode, string])[]} />
+        </div>
+        <div className="dock" aria-label="World actions">
+          <div className="dock-group">
+            <span className="dock-label">PLACE</span>
+            {placeBtn('food', '+ Food')}
+            {placeBtn('obstacle', '+ Obstacle')}
+            {placeBtn('threat', '+ Threat')}
           </div>
-          <div className="flex border border-[#17211c] bg-white" role="group" aria-label="Control mode">
-            {([['connectome_rate', 'Connectome (Rate)'], ['connectome_spiking', 'Connectome (Spiking)'],
-               ['evolved_mlp', 'Evolved MLP'], ['reflex_baseline', 'Reflex Baseline']] as [ControlMode, string][]).map(([m, label]) => (
-              <button key={m} aria-pressed={controlMode === m}
-                onClick={() => useSimStore.getState().setControlMode(m)}
-                className={`cursor-pointer px-2 py-1 font-mono text-[10.5px] font-bold ${controlMode === m ? 'bg-[#0e7c9c] text-white' : 'hover:bg-[#e9ede8]'}`}>
-                {label}
-              </button>
-            ))}
+          <div className="dock-group">
+            <span className="dock-label">ACT</span>
+            <Button variant="danger" onClick={() => triggerThreat()}>Looming</Button>
+            <Button onClick={dropFood}>Drop food</Button>
+            <Button onClick={addObstacle}>+Obs</Button>
+            <Button onClick={removeObstacle}>−Obs</Button>
           </div>
-        </div>
-        <div className="absolute bottom-3 left-1/2 flex max-w-[98%] -translate-x-1/2 flex-nowrap justify-start gap-1 overflow-x-auto pb-0.5">
-          {placeBtn('food', '＋ Food')}
-          {placeBtn('obstacle', '＋ Obstacle')}
-          {placeBtn('threat', '＋ Threat')}
-          <button className={btn} onClick={() => triggerThreat()}>⚠ Looming</button>
-          <button className={btn} onClick={dropFood}>Drop food</button>
-          <button className={btn} onClick={addObstacle}>+Obs</button>
-          <button className={btn} onClick={removeObstacle}>−Obs</button>
-          <button className={btn} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
-          <button className={btn} onClick={resetFly}>Reset</button>
+          <div className="dock-group">
+            <span className="dock-label">SIM</span>
+            <Button onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</Button>
+            <Button onClick={resetFly}>Reset</Button>
+          </div>
         </div>
       </section>
-      <aside className="min-w-[280px] flex-[2] border-l border-[#17211c]" aria-label="Brain signal and LLM reasoning board">
+      <aside className="rail" aria-label="Brain signal and LLM reasoning board">
         <BrainBoard />
       </aside>
     </main>
