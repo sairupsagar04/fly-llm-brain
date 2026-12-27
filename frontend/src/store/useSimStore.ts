@@ -1,81 +1,177 @@
 import { create } from 'zustand'
+import {
+  createSim, initialPopulation, seedGenome, terrainHeight,
+  type FlightState, type Food, type Genome, type Motor, type Obstacle,
+  type ObstacleKind, type Sensory, type SimState, type Vec3,
+} from '../sim/engine'
 
-export type Vec3 = [number, number, number]
-export type FlightState = 'CRUISING'|'EVADING'|'APPROACHING'|'HOVERING'|'ESCAPING'
-export type CameraMode = 'orbit'|'chase'|'pov'
-export interface Obstacle { id:number; pos:Vec3; size:Vec3; kind:'box'|'pillar'|'wall' }
-export interface Sensory { vision_left:number; vision_right:number; looming:number; odor:number; light:number }
-export interface Motor { left_turn:number; right_turn:number; thrust:number; escape:number; climb:number; dive:number }
-export interface LlmInfo { prompt_summary:string; sensory_injection:Record<string,number>; interpreted_intent:string; active_neurons:string[]; reasoning:string; latency_ms:number }
-export interface TickPayload { tick:number; fly:{pos:Vec3;vel:Vec3;rot:Vec3;wing_speed:number}; sensory:Sensory; motor:Motor; state:FlightState; llm:LlmInfo }
-export interface SimEvent { tick:number; text:string }
-
-/** 60fps mutable telemetry — deliberately outside React/Zustand. useFrame reads/writes this. */
-export const simRef = {
-  pos:[0,1.2,0] as Vec3, vel:[0.7,0,-0.2] as Vec3, rot:[0,0.4,0] as Vec3,
-  wing_speed:1, heading:0.4, threatUntil:0, threatPos:[2.5,1.6,-2.5] as Vec3,
-  foodPos:null as Vec3|null, time:0,
+export type { FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
+export type CameraMode = 'orbit' | 'chase' | 'pov'
+export type PlacementMode = 'none' | 'food' | 'obstacle' | 'threat'
+export interface LlmInfo {
+  prompt_summary: string; sensory_injection: Record<string, number>
+  interpreted_intent: string; active_neurons: string[]; reasoning: string; latency_ms: number
 }
-export const ARENA = { x:5, yMin:0.35, yMax:3.2, z:3.4 }
-const clamp=(v:number,a=0,b=1)=>Math.min(b,Math.max(a,v))
-const dist=(a:Vec3,b:Vec3)=>Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2])
+export interface TrainingInfo {
+  enabled: boolean; speed: 1 | 5 | 20; episode: number; generation: number
+  reward: number; bestFitness: number; meanFitness: number; successRate: number
+  history: number[]
+}
+export interface TickPayload {
+  tick: number
+  fly: { pos: Vec3; vel: Vec3; rot: Vec3; wing_speed: number }
+  sensory: Sensory; motor: Motor; state: FlightState; llm: LlmInfo
+  training?: TrainingInfo
+}
+export interface SimEvent { tick: number; text: string }
 
-/** Pure mock connectome: sensory geometry -> motor commands. Unit-tested. */
-export function computeSensoryMotor(pos:Vec3, heading:number, obstacles:Obstacle[], threat:Vec3|null, food:Vec3|null, lightOn:boolean){
-  let vl=0, vr=0, looming=0, odor=0
-  const fwd:Vec3=[Math.sin(heading),0,-Math.cos(heading)]
-  const right:Vec3=[Math.cos(heading),0,Math.sin(heading)]
-  for(const o of obstacles){
-    const d:Vec3=[o.pos[0]-pos[0],0,o.pos[2]-pos[2]]; const dd=Math.hypot(d[0],d[2])||0.001
-    const ahead=(d[0]*fwd[0]+d[2]*fwd[2])/dd; const side=(d[0]*right[0]+d[2]*right[2])/dd
-    const strength=clamp((2.2-dd)/2.2)*clamp(ahead)
-    if(side>0) vr=Math.max(vr,strength); else vl=Math.max(vl,strength)
-  }
-  if(threat){ const d=dist(pos,threat); looming=clamp((3.2-d)/3.2)
-    const side=(threat[0]-pos[0])*right[0]+(threat[2]-pos[2])*right[2]
-    if(side>0) vr=Math.max(vr,looming); else vl=Math.max(vl,looming) }
-  if(food) odor=clamp((3.5-dist(pos,food))/3.5)
-  const sensory:Sensory={vision_left:vl,vision_right:vr,looming,odor,light:lightOn?0.7:0.1}
-  // Crossed descending pathways: stimulus left -> turn right (and vice versa).
-  const motor:Motor={
-    left_turn:clamp(vr*1.2), right_turn:clamp(vl*1.2),
-    thrust:clamp(0.45+odor*0.4+looming*0.5), escape:clamp(looming*1.3),
-    climb:clamp(looming*0.8+(lightOn?0.15:0)), dive:clamp(Math.max(vl,vr)*0.35),
-  }
-  const state:FlightState = looming>0.38?'ESCAPING':Math.max(vl,vr)>0.35?'EVADING':odor>0.35?'APPROACHING':'CRUISING'
-  return {sensory,motor,state}
+/** 60fps mutable simulation — outside React/Zustand. Zustand publishes at 10 Hz. */
+export const simRef = {
+  sim: createSim(11) as SimState,
+  genome: seedGenome(7) as Genome,
+  population: initialPopulation(12, 7) as Genome[],
+  threatUntil: 0,
+  threatPos: [3, 2.4, -3] as Vec3,
+  threatFrom: [6, 4.5, -7] as Vec3,
+  episodeTime: 0,
+  generationSeed: 100,
+}
+export const trainingRef: TrainingInfo = {
+  enabled: false, speed: 1, episode: 1, generation: 0,
+  reward: 0, bestFitness: 0, meanFitness: 0, successRate: 0, history: [],
+}
+
+let nextId = 100
+const ob = (kind: ObstacleKind, x: number, z: number, radius: number, height: number): Obstacle =>
+  ({ id: nextId++, kind, pos: [x, terrainHeight(x, z), z], radius, height })
+
+function defaultObstacles(): Obstacle[] {
+  nextId = 1
+  return [
+    ob('post', -4.5, -2, 0.14, 1.5), ob('post', -3, -2.4, 0.14, 1.5),
+    ob('post', -1.5, -2.8, 0.14, 1.5), ob('post', 0, -3.1, 0.14, 1.5),
+    ob('post', 1.5, -3.3, 0.14, 1.5), ob('post', 3, -3.4, 0.14, 1.5),
+    ob('rock', 2.6, 1.8, 0.85, 0.8), ob('rock', -3.4, 2.6, 0.65, 0.6),
+    ob('rock', 5.5, -5.5, 1.1, 1.0), ob('rock', -6.5, -4, 0.9, 0.75),
+    ob('bush', -2.2, -5.5, 0.95, 1.25), ob('bush', 4.2, 3.4, 1.05, 1.35),
+    ob('bush', -5.8, 0.5, 0.85, 1.1), ob('bush', 7, 0.5, 1.15, 1.45),
+    ob('tree', -7.5, -7, 0.42, 5.2), ob('tree', 8.5, -6, 0.48, 5.8),
+    ob('tree', -9, 4.5, 0.45, 5.4), ob('tree', 9.5, 5, 0.4, 4.8),
+    ob('tree', 0.5, -10.5, 0.5, 6.0),
+    ob('branch', 1.2, 4.6, 0.55, 0.35), ob('branch', -4.8, -6.8, 0.6, 0.35),
+    ob('flower', -1.8, 3.2, 0.3, 0.55), ob('flower', 3.6, -1.2, 0.3, 0.55),
+    ob('flower', -6, 5.5, 0.35, 0.6), ob('flower', 6.2, 6.8, 0.35, 0.6),
+  ]
+}
+function defaultFoods(): Food[] {
+  return [
+    { id: 1, pos: [-2.6, terrainHeight(-2.6, -4.6) + 0.32, -4.6] },
+    { id: 2, pos: [5.2, terrainHeight(5.2, 2.2) + 0.32, 2.2] },
+  ]
 }
 
 interface SimStore {
-  tick:number; state:FlightState; sensory:Sensory; motor:Motor; llm:LlmInfo;
-  events:SimEvent[]; obstacles:Obstacle[]; paused:boolean; cameraMode:CameraMode;
-  connection:'mock'|'connected'|'connecting'; lightOn:boolean; hasFood:boolean; threatActive:boolean;
-  setTelemetry:(p:TickPayload)=>void; setConnection:(c:SimStore['connection'])=>void;
-  addObstacle:()=>void; removeObstacle:()=>void; triggerThreat:()=>void; dropFood:()=>void;
-  togglePause:()=>void; resetFly:()=>void; setCamera:(m:CameraMode)=>void; toggleLight:()=>void;
+  tick: number; state: FlightState; sensory: Sensory; motor: Motor; llm: LlmInfo
+  events: SimEvent[]; obstacles: Obstacle[]; foods: Food[]
+  paused: boolean; cameraMode: CameraMode
+  connection: 'mock' | 'connected' | 'connecting'
+  lightOn: boolean; threatActive: boolean; placement: PlacementMode
+  training: TrainingInfo
+  setTelemetry: (p: TickPayload) => void
+  setConnection: (c: SimStore['connection']) => void
+  setPlacement: (m: PlacementMode) => void
+  placeAt: (point: Vec3) => void
+  addObstacle: () => void; removeObstacle: () => void
+  triggerThreat: (at?: Vec3) => void; dropFood: () => void
+  togglePause: () => void; resetFly: () => void
+  setCamera: (m: CameraMode) => void; toggleLight: () => void
+  setTraining: (patch: Partial<Pick<TrainingInfo, 'enabled' | 'speed'>>) => void
 }
-let nextId=3
-const initialLlm:LlmInfo={prompt_summary:'Mock arena nominal; no looming stimulus.',sensory_injection:{vision:0.1,odor:0},interpreted_intent:'Cruise and sample the arena.',active_neurons:['LC4','DNa02'],reasoning:'Mock translator only — no backend/Ollama call made.',latency_ms:0}
-export const useSimStore=create<SimStore>((set)=>({
-  tick:0,state:'CRUISING',
-  sensory:{vision_left:0,vision_right:0,looming:0,odor:0,light:0.7},
-  motor:{left_turn:0,right_turn:0,thrust:0.5,escape:0,climb:0.15,dive:0},
-  llm:initialLlm,events:[{tick:0,text:'t=0 | Mock simulation started'}],
-  obstacles:[{id:1,pos:[1.8,1,-1.4],size:[0.7,2,0.7],kind:'pillar'},{id:2,pos:[-2.2,0.8,1.2],size:[1.4,1.6,0.35],kind:'wall'}],
-  paused:false,cameraMode:'orbit',connection:'connecting',lightOn:true,hasFood:false,threatActive:false,
-  setTelemetry:(p)=>set(s=>{
-    const changed=p.state!==s.state
-    const events=changed?[{tick:p.tick,text:`t=${p.tick} | ${p.llm.prompt_summary} → ${p.state}`},...s.events].slice(0,8):s.events
-    return {tick:p.tick,state:p.state,sensory:p.sensory,motor:p.motor,llm:p.llm,events}
+
+const initialLlm: LlmInfo = {
+  prompt_summary: 'Meadow nominal; odor gradient weak, no looming stimulus.',
+  sensory_injection: { vision_center: 0.05, odor_left: 0.08, odor_right: 0.1 },
+  interpreted_intent: 'Cruise with saccades, sample the odor plume.',
+  active_neurons: ['LC4', 'ORN', 'DNa02'],
+  reasoning: 'Mock translator only — no backend/Ollama call made.',
+  latency_ms: 0,
+}
+
+export const useSimStore = create<SimStore>((set, get) => ({
+  tick: 0, state: 'CRUISING',
+  sensory: simRef.sim.sensory, motor: simRef.sim.motor, llm: initialLlm,
+  events: [{ tick: 0, text: 't=0 | Outdoor mock simulation started' }],
+  obstacles: defaultObstacles(), foods: defaultFoods(),
+  paused: false, cameraMode: 'chase', connection: 'connecting',
+  lightOn: true, threatActive: false, placement: 'none',
+  training: { ...trainingRef },
+  setTelemetry: (p) => set(s => {
+    const changed = p.state !== s.state
+    const events = changed
+      ? [{ tick: p.tick, text: `t=${p.tick} | ${p.llm.prompt_summary} → ${p.state}` }, ...s.events].slice(0, 8)
+      : s.events
+    return {
+      tick: p.tick, state: p.state, sensory: p.sensory, motor: p.motor, llm: p.llm, events,
+      training: p.training ? { ...p.training, history: [...p.training.history] } : s.training,
+    }
   }),
-  setConnection:(connection)=>set({connection}),
-  addObstacle:()=>{const a=Math.random()*Math.PI*2;const o:Obstacle={id:nextId++,pos:[Math.cos(a)*2.6,1,Math.sin(a)*1.9],size:[0.65,2,0.65],kind:nextId%3===0?'wall':'box'};set(s=>({obstacles:[...s.obstacles,o]}))},
-  removeObstacle:()=>set(s=>({obstacles:s.obstacles.slice(0,-1)})),
-  triggerThreat:()=>{simRef.threatUntil=simRef.time+3;simRef.threatPos=[simRef.pos[0]+Math.sin(simRef.heading)*2.4,simRef.pos[1]+0.4,simRef.pos[2]-Math.cos(simRef.heading)*2.4];set({threatActive:true})},
-  dropFood:()=>{simRef.foodPos=[-2.8,0.7,-2.2];set({hasFood:true})},
-  togglePause:()=>set(s=>({paused:!s.paused})),
-  resetFly:()=>{simRef.pos=[0,1.2,0];simRef.vel=[0.7,0,-0.2];simRef.heading=0.4;simRef.threatUntil=0;set({threatActive:false})},
-  setCamera:(cameraMode)=>set({cameraMode}),
-  toggleLight:()=>set(s=>({lightOn:!s.lightOn})),
+  setConnection: (connection) => set({ connection }),
+  setPlacement: (placement) => set({ placement }),
+  placeAt: (point) => {
+    const mode = get().placement
+    if (mode === 'none') return
+    const y = terrainHeight(point[0], point[2])
+    if (mode === 'food') {
+      set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [point[0], y + 0.32, point[2]] as Vec3 }] }))
+    } else if (mode === 'obstacle') {
+      const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'branch']
+      const kind = kinds[nextId % kinds.length]
+      const dims: Record<string, [number, number]> = { rock: [0.8, 0.75], bush: [0.95, 1.25], post: [0.14, 1.5], branch: [0.55, 0.35] }
+      const [radius, height] = dims[kind]
+      set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [point[0], y, point[2]] as Vec3, radius, height }] }))
+    } else if (mode === 'threat') {
+      get().triggerThreat([point[0], y + 2.2, point[2]])
+    }
+    set({ placement: 'none' })
+  },
+  addObstacle: () => {
+    const a = Math.random() * Math.PI * 2, r = 3.5 + Math.random() * 4
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'tree']
+    const kind = kinds[nextId % kinds.length]
+    const dims: Record<string, [number, number]> = { rock: [0.85, 0.8], bush: [1, 1.3], post: [0.14, 1.5], tree: [0.45, 5.4] }
+    const [radius, height] = dims[kind]
+    set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [x, terrainHeight(x, z), z] as Vec3, radius, height }] }))
+  },
+  removeObstacle: () => set(s => ({ obstacles: s.obstacles.slice(0, -1) })),
+  triggerThreat: (at) => {
+    const st = simRef.sim
+    const target: Vec3 = at ?? [
+      st.pos[0] + Math.sin(st.heading) * 2.6,
+      st.pos[1] + 0.5,
+      st.pos[2] - Math.cos(st.heading) * 2.6,
+    ]
+    simRef.threatPos = [...target] as Vec3
+    simRef.threatFrom = [target[0] + 5, target[1] + 3.2, target[2] - 5]
+    simRef.threatUntil = st.time + 3.2
+    set({ threatActive: true })
+  },
+  dropFood: () => {
+    const a = Math.random() * Math.PI * 2, r = 4 + Math.random() * 3.5
+    const x = Math.cos(a) * r, z = Math.sin(a) * r
+    set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [x, terrainHeight(x, z) + 0.32, z] as Vec3 }] }))
+  },
+  togglePause: () => set(s => ({ paused: !s.paused })),
+  resetFly: () => {
+    simRef.sim = createSim(11 + Math.floor(Math.random() * 1000))
+    simRef.threatUntil = 0
+    simRef.episodeTime = 0
+    set({ threatActive: false })
+  },
+  setCamera: (cameraMode) => set({ cameraMode }),
+  toggleLight: () => set(s => ({ lightOn: !s.lightOn })),
+  setTraining: (patch) => {
+    Object.assign(trainingRef, patch)
+    set(s => ({ training: { ...s.training, ...patch } }))
+  },
 }))
-export { clamp }

@@ -1,38 +1,83 @@
 import { Suspense, lazy, useEffect } from 'react'
-const FlyEnvironment = lazy(()=>import('./components/scene/FlyEnvironment'))
+const FlyEnvironment = lazy(() => import('./components/scene/FlyEnvironment'))
 import BrainBoard from './components/panel/BrainBoard'
 import { connectBackend } from './services/api'
-import { simRef, useSimStore, type CameraMode } from './store/useSimStore'
+import { simRef, useSimStore, type CameraMode, type PlacementMode } from './store/useSimStore'
+import { createSim } from './sim/engine'
 
-const btn='border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
-export default function App(){
-  const paused=useSimStore(s=>s.paused), cameraMode=useSimStore(s=>s.cameraMode), lightOn=useSimStore(s=>s.lightOn)
-  const {addObstacle,removeObstacle,triggerThreat,dropFood,togglePause,resetFly,setCamera,toggleLight}=useSimStore.getState()
-  useEffect(()=>connectBackend(
-    p=>{ simRef.pos=p.fly.pos; simRef.vel=p.fly.vel; simRef.rot=p.fly.rot; simRef.wing_speed=p.fly.wing_speed; simRef.heading=p.fly.rot[1]; useSimStore.getState().setTelemetry(p) },
-    s=>useSimStore.getState().setConnection(s),
-  ),[])
-  const cams:[CameraMode,string][]=[['orbit','Free Orbit'],['chase','Follow Fly'],['pov','Fly-Eye POV']]
-  return <main className="flex h-screen w-screen overflow-hidden bg-[#e9ede8]">
-    <section className="relative min-w-0 flex-[8]" aria-label="3D fly flight environment">
-      <Suspense fallback={<div className="flex h-full items-center justify-center font-mono text-sm">Loading 3D arena…</div>}><FlyEnvironment/></Suspense>
-      <div className="absolute left-3 top-3 border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold">LAB ARENA · 10 × 6.8 m</div>
-      <div className="absolute right-3 top-3 flex border border-[#17211c] bg-white" role="group" aria-label="Camera mode">
-        {cams.map(([m,label])=><button key={m} onClick={()=>setCamera(m)} aria-pressed={cameraMode===m}
-          className={`cursor-pointer px-2.5 py-1.5 font-mono text-[11px] font-bold focus-visible:outline-2 focus-visible:outline-[#0e7c9c] ${cameraMode===m?'bg-[#17211c] text-white':'hover:bg-[#e9ede8]'}`}>{label}</button>)}
-      </div>
-      <div className="absolute bottom-3 left-1/2 flex max-w-[96%] -translate-x-1/2 flex-wrap justify-center gap-1.5">
-        <button className={btn} onClick={addObstacle}>+ Obstacle</button>
-        <button className={btn} onClick={removeObstacle}>− Obstacle</button>
-        <button className={btn} onClick={triggerThreat}>Trigger Looming Threat</button>
-        <button className={btn} onClick={dropFood}>Drop Food Source</button>
-        <button className={btn} onClick={toggleLight}>{lightOn?'Light: On':'Light: Off'}</button>
-        <button className={btn} onClick={togglePause}>{paused?'Resume':'Pause'}</button>
-        <button className={btn} onClick={resetFly}>Reset Fly</button>
-      </div>
-    </section>
-    <aside className="min-w-[280px] flex-[2] border-l border-[#17211c]" aria-label="Brain signal and LLM reasoning board">
-      <BrainBoard/>
-    </aside>
-  </main>
+const btn = 'border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
+const btnActive = 'border border-[#17211c] bg-[#17211c] px-2.5 py-1.5 font-mono text-[11px] font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
+
+export default function App() {
+  const paused = useSimStore(s => s.paused)
+  const cameraMode = useSimStore(s => s.cameraMode)
+  const lightOn = useSimStore(s => s.lightOn)
+  const placement = useSimStore(s => s.placement)
+  const {
+    addObstacle, removeObstacle, triggerThreat, dropFood,
+    togglePause, resetFly, setCamera, toggleLight, setPlacement,
+  } = useSimStore.getState()
+
+  useEffect(() => connectBackend(
+    p => {
+      // Backend (Option B) drives the fly; keep local sim pose in sync for rendering.
+      simRef.sim.pos = p.fly.pos
+      simRef.sim.vel = p.fly.vel
+      simRef.sim.heading = p.fly.rot[1]
+      simRef.sim.pitch = p.fly.rot[0]
+      simRef.sim.roll = p.fly.rot[2]
+      simRef.sim.wing_speed = p.fly.wing_speed
+      simRef.sim.state = p.state
+      useSimStore.getState().setTelemetry(p)
+    },
+    s => {
+      useSimStore.getState().setConnection(s)
+      if (s !== 'connected' && simRef.sim.time === 0) simRef.sim = createSim(11)
+    },
+  ), [])
+
+  const cams: [CameraMode, string][] = [['chase', 'Follow Fly'], ['orbit', 'Free Orbit'], ['pov', 'Fly-Eye POV']]
+  const placeBtn = (mode: PlacementMode, label: string) => (
+    <button key={mode} aria-pressed={placement === mode}
+      className={placement === mode ? btnActive : btn}
+      onClick={() => setPlacement(placement === mode ? 'none' : mode)}>
+      {label}
+    </button>
+  )
+  return (
+    <main className="flex h-screen w-screen overflow-hidden bg-[#e9ede8]">
+      <section className="relative min-w-0 flex-[8]" aria-label="3D outdoor fly environment">
+        <Suspense fallback={<div className="flex h-full items-center justify-center font-mono text-sm">Loading meadow…</div>}>
+          <FlyEnvironment />
+        </Suspense>
+        <div className="absolute left-3 top-3 border border-[#17211c] bg-white px-2.5 py-1.5 font-mono text-[11px] font-bold">
+          OPEN MEADOW · no walls
+          {placement !== 'none' && <span className="text-[#b96a1e]"> — click terrain to place {placement}</span>}
+        </div>
+        <div className="absolute right-3 top-3 flex border border-[#17211c] bg-white" role="group" aria-label="Camera mode">
+          {cams.map(([m, label]) => (
+            <button key={m} onClick={() => setCamera(m)} aria-pressed={cameraMode === m}
+              className={`cursor-pointer px-2.5 py-1.5 font-mono text-[11px] font-bold focus-visible:outline-2 focus-visible:outline-[#0e7c9c] ${cameraMode === m ? 'bg-[#17211c] text-white' : 'hover:bg-[#e9ede8]'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="absolute bottom-3 left-1/2 flex max-w-[97%] -translate-x-1/2 flex-wrap justify-center gap-1.5">
+          {placeBtn('food', 'Place Food')}
+          {placeBtn('obstacle', 'Place Obstacle')}
+          {placeBtn('threat', 'Place Threat')}
+          <button className={btn} onClick={() => triggerThreat()}>Looming Threat</button>
+          <button className={btn} onClick={dropFood}>Drop Food</button>
+          <button className={btn} onClick={addObstacle}>+ Obstacle</button>
+          <button className={btn} onClick={removeObstacle}>− Obstacle</button>
+          <button className={btn} onClick={toggleLight}>{lightOn ? 'Sun: On' : 'Sun: Low'}</button>
+          <button className={btn} onClick={togglePause}>{paused ? 'Resume' : 'Pause'}</button>
+          <button className={btn} onClick={resetFly}>Reset Fly</button>
+        </div>
+      </section>
+      <aside className="min-w-[280px] flex-[2] border-l border-[#17211c]" aria-label="Brain signal and LLM reasoning board">
+        <BrainBoard />
+      </aside>
+    </main>
+  )
 }

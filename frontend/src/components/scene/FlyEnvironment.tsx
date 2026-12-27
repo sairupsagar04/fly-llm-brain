@@ -1,111 +1,469 @@
-import { useEffect, useRef } from 'react'
-import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Grid, OrbitControls } from '@react-three/drei'
+import { useEffect, useMemo, useRef } from 'react'
+import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
+import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import FlyModel from './FlyModel'
-import { ARENA, clamp, computeSensoryMotor, simRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
+import { simRef, trainingRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
+import {
+  createSim, evolveGeneration, mulberry32, stepSim, terrainHeight,
+  type Env, type Obstacle,
+} from '../../sim/engine'
 
-function MockEngine(){
-  const acc=useRef(0), tick=useRef(0)
-  useFrame((_,rawDt)=>{
-    const s=useSimStore.getState()
-    if(s.paused || s.connection==='connected') return
-    const dt=Math.min(rawDt,0.05); simRef.time+=dt; acc.current+=dt
-    const threat = simRef.time<simRef.threatUntil ? simRef.threatPos : null
-    if(!threat && s.threatActive) useSimStore.setState({threatActive:false})
-    const {sensory,motor,state}=computeSensoryMotor(simRef.pos,simRef.heading,s.obstacles,threat,simRef.foodPos,s.lightOn)
-    // Steering: crossed motor turns + gentle wander + food attraction + wall repulsion.
-    let turn=(motor.right_turn-motor.left_turn)*2.4 + Math.sin(simRef.time*0.35)*0.12
-    if(simRef.foodPos && state==='APPROACHING'){
-      const want=Math.atan2(simRef.foodPos[0]-simRef.pos[0],-(simRef.foodPos[2]-simRef.pos[2]))
-      let d=want-simRef.heading; while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI
-      turn+=d*1.4
-    }
-    simRef.heading+=turn*dt
-    const speed=0.75+motor.thrust*1.5+motor.escape*1.6
-    const vy=(motor.climb-motor.dive)*0.9 + Math.sin(simRef.time*1.7)*0.08
-    simRef.vel=[Math.sin(simRef.heading)*speed,vy,-Math.cos(simRef.heading)*speed]
-    simRef.pos=[simRef.pos[0]+simRef.vel[0]*dt, simRef.pos[1]+vy*dt, simRef.pos[2]+simRef.vel[2]*dt]
-    // Arena bounds: clamp + steer back inside (collision avoidance at walls).
-    if(Math.abs(simRef.pos[0])>ARENA.x-0.3){ simRef.pos[0]=Math.sign(simRef.pos[0])*(ARENA.x-0.3); simRef.heading+=2.2*dt*8 }
-    if(Math.abs(simRef.pos[2])>ARENA.z-0.3){ simRef.pos[2]=Math.sign(simRef.pos[2])*(ARENA.z-0.3); simRef.heading+=2.2*dt*8 }
-    simRef.pos[1]=Math.min(ARENA.yMax,Math.max(ARENA.yMin,simRef.pos[1]))
-    // Obstacle collision push-out.
-    for(const o of s.obstacles){
-      const dx=simRef.pos[0]-o.pos[0], dz=simRef.pos[2]-o.pos[2]
-      if(Math.abs(dx)<o.size[0]/2+0.22 && Math.abs(dz)<o.size[2]/2+0.22 && simRef.pos[1]<o.pos[1]+o.size[1]/2){
-        simRef.pos[0]+=Math.sign(dx||0.1)*0.05; simRef.pos[2]+=Math.sign(dz||0.1)*0.05; simRef.heading+=1.8*dt*10
+const EPISODE_SECONDS = 26
+
+function MockEngine() {
+  const acc = useRef(0), tick = useRef(0)
+  useFrame((_, rawDt) => {
+    const s = useSimStore.getState()
+    if (s.paused || s.connection === 'connected') return
+    const speedMul = trainingRef.enabled ? trainingRef.speed : 1
+    // fixed-step substeps; speed-up multiplies simulated time, capped for frame budget
+    let simDt = Math.min(rawDt, 0.05) * speedMul
+    const step = 1 / 60
+    let guard = 0
+    while (simDt > 0 && guard++ < 40) {
+      const dt = Math.min(step, simDt)
+      simDt -= dt
+      const st = simRef.sim
+      const threatActive = st.time < simRef.threatUntil
+      if (threatActive) {
+        // predator swoop: ease from entry point toward target, then hold
+        const k = Math.min(1, dt * 2.2)
+        for (let i = 0; i < 3; i++) {
+          simRef.threatFrom[i] += (simRef.threatPos[i] - simRef.threatFrom[i]) * k
+        }
+      } else if (s.threatActive) {
+        useSimStore.setState({ threatActive: false })
+      }
+      const env: Env = {
+        obstacles: s.obstacles, foods: s.foods,
+        threat: threatActive ? simRef.threatFrom : null, lightOn: s.lightOn,
+      }
+      stepSim(st, env, simRef.genome, dt)
+      simRef.episodeTime += dt
+      trainingRef.reward = st.reward
+
+      // training: episode boundary → headless neuroevolution generation
+      if (trainingRef.enabled && (simRef.episodeTime >= EPISODE_SECONDS || (st.landed && st.time >= st.feedUntil - 2.9))) {
+        const result = evolveGeneration(simRef.population, { ...env, threat: null }, simRef.generationSeed++)
+        simRef.population = result.population
+        simRef.genome = result.best
+        trainingRef.generation += 1
+        trainingRef.episode += 1
+        trainingRef.bestFitness = result.bestFitness
+        trainingRef.meanFitness = result.meanFitness
+        trainingRef.successRate = result.successRate
+        trainingRef.history = [...trainingRef.history, result.bestFitness].slice(-40)
+        simRef.sim = createSim(500 + trainingRef.episode * 13, [(Math.random() - 0.5) * 8, 1.7, 5.5])
+        simRef.episodeTime = 0
+        trainingRef.reward = 0
       }
     }
-    simRef.wing_speed=clamp(0.55+motor.thrust*0.7)
-    simRef.rot=[clamp(-vy*0.35,-0.6,0.6),simRef.heading,clamp(-turn*0.28,-0.8,0.8)]
-    // Publish telemetry at 10 Hz only — never setState per frame.
-    if(acc.current>=0.1){
-      acc.current=0; tick.current+=1
-      const side=sensory.vision_left>sensory.vision_right?'left':'right'
-      const prompt=state==='ESCAPING'?`Looming threat on ${side}`:state==='EVADING'?`Obstacle ahead (${side} vision ${(Math.max(sensory.vision_left,sensory.vision_right)).toFixed(2)})`:state==='APPROACHING'?'Odor plume detected; food source nearby':'Arena nominal; cruising'
-      const payload:TickPayload={tick:tick.current,fly:{pos:[...simRef.pos] as Vec3,vel:[...simRef.vel] as Vec3,rot:[...simRef.rot] as Vec3,wing_speed:simRef.wing_speed},
-        sensory,motor,state,llm:{prompt_summary:prompt,
-          sensory_injection:{vision_left:+sensory.vision_left.toFixed(2),vision_right:+sensory.vision_right.toFixed(2),looming:+sensory.looming.toFixed(2),odor:+sensory.odor.toFixed(2)},
-          interpreted_intent:state==='CRUISING'?'Sample arena, hold cruise thrust.':state==='APPROACHING'?'Turn up-odor toward food plume.':`Escape turn away from ${side} stimulus.`,
-          active_neurons:state==='ESCAPING'?['LC4','GF','DNa02']:state==='APPROACHING'?['ORN','PN','MBON']:['LC4','LPLC2','DNa02'],
-          reasoning:'Mock translator: geometry → sensory weights → crossed descending motor pathways. No Ollama call in Mock Mode.',
-          latency_ms:0}}
+    acc.current += rawDt
+    if (acc.current >= 0.1) {
+      acc.current = 0
+      tick.current += 1
+      const st = simRef.sim, sen = st.sensory
+      const side = sen.vision_left > sen.vision_right ? 'left' : 'right'
+      const prompt =
+        st.state === 'EVADING' ? `Looming threat closing (${sen.looming.toFixed(2)})`
+        : st.state === 'AVOIDING' ? `Obstacle ${side}, proximity ${Math.max(sen.vision_left, sen.vision_center, sen.vision_right).toFixed(2)}`
+        : st.state === 'FORAGING' ? `Odor L ${sen.odor_left.toFixed(2)} / R ${sen.odor_right.toFixed(2)} — casting upwind`
+        : st.state === 'LANDED' ? 'On food source, feeding'
+        : 'Meadow nominal; cruising with saccades'
+      const payload: TickPayload = {
+        tick: tick.current,
+        fly: { pos: [...st.pos] as Vec3, vel: [...st.vel] as Vec3, rot: [st.pitch, st.heading, st.roll], wing_speed: st.wing_speed },
+        sensory: sen, motor: st.motor, state: st.state,
+        llm: {
+          prompt_summary: prompt,
+          sensory_injection: {
+            vision_left: +sen.vision_left.toFixed(2), vision_center: +sen.vision_center.toFixed(2),
+            vision_right: +sen.vision_right.toFixed(2), looming: +sen.looming.toFixed(2),
+            odor_left: +sen.odor_left.toFixed(2), odor_right: +sen.odor_right.toFixed(2),
+          },
+          interpreted_intent:
+            st.state === 'CRUISING' ? 'Sample meadow, hold cruise thrust.'
+            : st.state === 'FORAGING' ? 'Zigzag crosswind up the odor gradient.'
+            : st.state === 'LANDED' ? 'Feed, then take off.'
+            : `Bank away from ${side} stimulus.`,
+          active_neurons:
+            st.state === 'EVADING' ? ['LC4', 'GF', 'DNa02']
+            : st.state === 'FORAGING' || st.state === 'LANDED' ? ['ORN_L', 'ORN_R', 'MBON']
+            : ['LC4', 'LPLC2', 'DNa02'],
+          reasoning: 'Mock translator: rays + antennae → sensory weights → reflex/policy motor pathways. No Ollama call in Mock Mode.',
+          latency_ms: 0,
+        },
+        training: { ...trainingRef },
+      }
       s.setTelemetry(payload)
     }
   })
   return null
 }
 
-function CameraRig(){
-  const mode=useSimStore(s=>s.cameraMode); const {camera}=useThree(); const v=useRef(new THREE.Vector3())
-  useFrame((_,dt)=>{
-    if(mode==='orbit') return
-    const p=new THREE.Vector3(...simRef.pos)
-    if(mode==='chase'){
-      const back=new THREE.Vector3(-Math.sin(simRef.heading)*3.2,1.3,Math.cos(simRef.heading)*3.2)
-      v.current.copy(p).add(back); camera.position.lerp(v.current,1-Math.exp(-4*dt)); camera.lookAt(p)
-    }else{ // fly-eye POV
-      camera.position.copy(p).add(new THREE.Vector3(Math.sin(simRef.heading)*0.45,0.12,-Math.cos(simRef.heading)*0.45))
-      camera.lookAt(p.clone().add(new THREE.Vector3(Math.sin(simRef.heading)*4,simRef.rot[0]*-2,-Math.cos(simRef.heading)*4)))
+function CameraRig() {
+  const mode = useSimStore(s => s.cameraMode)
+  const { camera } = useThree()
+  const v = useRef(new THREE.Vector3())
+  useFrame((_, dt) => {
+    if (mode === 'orbit') return
+    const st = simRef.sim
+    const p = new THREE.Vector3(...st.pos)
+    if (mode === 'chase') {
+      const back = new THREE.Vector3(-Math.sin(st.heading) * 3.6, 1.45, Math.cos(st.heading) * 3.6)
+      v.current.copy(p).add(back)
+      camera.position.lerp(v.current, 1 - Math.exp(-3.2 * dt))
+      camera.lookAt(p.x, p.y + 0.1, p.z)
+    } else {
+      camera.position.copy(p).add(new THREE.Vector3(Math.sin(st.heading) * 0.5, 0.14, -Math.cos(st.heading) * 0.5))
+      camera.lookAt(p.clone().add(new THREE.Vector3(Math.sin(st.heading) * 5, -st.pitch * 2, -Math.cos(st.heading) * 5)))
     }
   })
-  return mode==='orbit' ? <OrbitControls makeDefault target={[0,1.2,0]} maxDistance={14} minDistance={2}/> : null
+  return mode === 'orbit'
+    ? <OrbitControls makeDefault target={[0, 1.2, 0]} maxDistance={42} minDistance={1.5} maxPolarAngle={Math.PI * 0.495} />
+    : null
 }
 
-function Stimuli(){
-  const obstacles=useSimStore(s=>s.obstacles), hasFood=useSimStore(s=>s.hasFood)
-  const threatActive=useSimStore(s=>s.threatActive), lightOn=useSimStore(s=>s.lightOn)
-  const food=useRef<THREE.Mesh>(null!), threat=useRef<THREE.Mesh>(null!)
-  useFrame(({clock})=>{
-    const t=clock.elapsedTime
-    if(food.current){ const k=1+Math.sin(t*3)*0.12; food.current.scale.set(k,k,k) }
-    if(threat.current){ threat.current.position.set(...simRef.threatPos); threat.current.position.y+=Math.sin(t*10)*0.08 }
-  })
+/** Gradient sky dome (custom shader, no texture assets). */
+function Sky() {
+  const mat = useMemo(() => new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: {
+      top: { value: new THREE.Color('#5f9fd6') },
+      mid: { value: new THREE.Color('#bcd9ea') },
+      low: { value: new THREE.Color('#eef0dc') },
+    },
+    vertexShader: 'varying vec3 vP; void main(){ vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
+    fragmentShader: `varying vec3 vP; uniform vec3 top; uniform vec3 mid; uniform vec3 low;
+      void main(){ float h=normalize(vP).y;
+        vec3 c = h>0.18 ? mix(mid,top,smoothstep(0.18,0.75,h)) : mix(low,mid,smoothstep(-0.08,0.18,h));
+        gl_FragColor=vec4(c,1.0); }`,
+  }), [])
+  return <mesh material={mat} renderOrder={-10}><sphereGeometry args={[140, 24, 16]} /></mesh>
+}
+
+function Terrain() {
+  const placeAt = useSimStore(s => s.placeAt)
+  const geo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(110, 110, 110, 110)
+    g.rotateX(-Math.PI / 2)
+    const pos = g.attributes.position as THREE.BufferAttribute
+    const colors = new Float32Array(pos.count * 3)
+    const cA = new THREE.Color('#5d8a4a'), cB = new THREE.Color('#7fae5c')
+    const cC = new THREE.Color('#a9bd6d'), tmp = new THREE.Color()
+    const rng = mulberry32(42)
+    const jitter = new Float32Array(pos.count)
+    for (let i = 0; i < pos.count; i++) jitter[i] = rng()
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), z = pos.getZ(i)
+      const h = terrainHeight(x, z)
+      pos.setY(i, h)
+      tmp.copy(cA).lerp(cB, clamp01(0.5 + h * 0.45)).lerp(cC, jitter[i] * 0.28)
+      colors[i * 3] = tmp.r; colors[i * 3 + 1] = tmp.g; colors[i * 3 + 2] = tmp.b
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3))
+    g.computeVertexNormals()
+    return g
+  }, [])
+  const onClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 5) return // was an orbit drag, not a placement click
+    placeAt([e.point.x, e.point.y, e.point.z])
+  }
+  return (
+    <mesh geometry={geo} receiveShadow onClick={onClick}>
+      <meshStandardMaterial vertexColors roughness={1} />
+    </mesh>
+  )
+}
+const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
+/** Instanced grass tufts + flower heads — one draw call each. */
+function GroundCover() {
+  const grass = useRef<THREE.InstancedMesh>(null!)
+  const blooms = useRef<THREE.InstancedMesh>(null!)
+  const { grassData, bloomData } = useMemo(() => {
+    const rng = mulberry32(1234)
+    const grassData: { p: Vec3; s: number; r: number; c: THREE.Color }[] = []
+    for (let i = 0; i < 1400; i++) {
+      const a = rng() * Math.PI * 2, r = Math.sqrt(rng()) * 34
+      const x = Math.cos(a) * r, z = Math.sin(a) * r
+      grassData.push({
+        p: [x, terrainHeight(x, z), z], s: 0.7 + rng() * 1.1, r: rng() * Math.PI,
+        c: new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.5, 0.3 + rng() * 0.16),
+      })
+    }
+    const bloomData: { p: Vec3; c: THREE.Color }[] = []
+    const palette = ['#e8e3f2', '#f2c14e', '#d96c8a', '#ffffff']
+    for (let i = 0; i < 260; i++) {
+      const a = rng() * Math.PI * 2, r = 2 + Math.sqrt(rng()) * 26
+      const x = Math.cos(a) * r, z = Math.sin(a) * r
+      bloomData.push({ p: [x, terrainHeight(x, z) + 0.32 + rng() * 0.15, z], c: new THREE.Color(palette[i % 4]) })
+    }
+    return { grassData, bloomData }
+  }, [])
+  useEffect(() => {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
+    grassData.forEach((d, i) => {
+      e.set(0, d.r, 0); q.setFromEuler(e)
+      m.compose(new THREE.Vector3(d.p[0], d.p[1] + 0.14 * d.s, d.p[2]), q, new THREE.Vector3(d.s, d.s, d.s))
+      grass.current.setMatrixAt(i, m)
+      grass.current.setColorAt(i, d.c)
+    })
+    grass.current.instanceMatrix.needsUpdate = true
+    if (grass.current.instanceColor) grass.current.instanceColor.needsUpdate = true
+    bloomData.forEach((d, i) => {
+      m.compose(new THREE.Vector3(...d.p), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      blooms.current.setMatrixAt(i, m)
+      blooms.current.setColorAt(i, d.c)
+    })
+    blooms.current.instanceMatrix.needsUpdate = true
+    if (blooms.current.instanceColor) blooms.current.instanceColor.needsUpdate = true
+  }, [grassData, bloomData])
   return <>
-    {lightOn && <directionalLight position={[4,7,3]} intensity={2.4} castShadow shadow-mapSize={[1024,1024]}/>}
-    {!lightOn && <directionalLight position={[-4,5,-3]} intensity={0.5}/>}
-    {obstacles.map(o=><mesh key={o.id} position={o.pos} castShadow receiveShadow>
-      <boxGeometry args={o.size}/><meshStandardMaterial color={o.kind==='wall'?'#365a6e':'#8a94a0'} roughness={0.85}/></mesh>)}
-    {hasFood && simRef.foodPos && <group position={simRef.foodPos}>
-      <mesh ref={food}><sphereGeometry args={[0.55,24,18]}/><meshStandardMaterial color="#e8a33d" transparent opacity={0.32}/></mesh>
-      <mesh position={[0,-0.35,0]}><cylinderGeometry args={[0.28,0.34,0.18,20]}/><meshStandardMaterial color="#b96a1e"/></mesh>
-    </group>}
-    {threatActive && <mesh ref={threat} castShadow><sphereGeometry args={[0.5,28,20]}/><meshStandardMaterial color="#c63b32" roughness={0.5}/></mesh>}
+    <instancedMesh ref={grass} args={[undefined, undefined, grassData.length]} frustumCulled={false}>
+      <coneGeometry args={[0.09, 0.34, 5]} />
+      <meshStandardMaterial roughness={1} />
+    </instancedMesh>
+    <instancedMesh ref={blooms} args={[undefined, undefined, bloomData.length]} frustumCulled={false}>
+      <sphereGeometry args={[0.055, 8, 6]} />
+      <meshStandardMaterial roughness={0.7} />
+    </instancedMesh>
   </>
 }
 
-export default function FlyEnvironment(){
-  useEffect(()=>{ document.title='Fly-LLM-Brain — Drosophila simulator' },[])
-  return <Canvas shadows dpr={[1,1.75]} camera={{position:[6.5,4.2,7.5],fov:46}} gl={{antialias:true}}>
-    <color attach="background" args={['#e9ede8']}/>
-    <fog attach="fog" args={['#e9ede8',14,26]}/>
-    <ambientLight intensity={0.85}/><hemisphereLight args={['#ffffff','#9aa79b',0.7]}/>
-    {/* floor + grid */}
-    <mesh rotation={[-Math.PI/2,0,0]} receiveShadow><planeGeometry args={[ARENA.x*2,ARENA.z*2]}/><meshStandardMaterial color="#dfe5dc" roughness={0.95}/></mesh>
-    <Grid position={[0,0.01,0]} args={[ARENA.x*2,ARENA.z*2]} cellSize={0.5} sectionSize={2} cellColor="#b7c2b4" sectionColor="#7f927f" fadeDistance={22}/>
-    {/* arena walls (wireframe-ish edges) */}
-    <mesh position={[0,1.7,0]}><boxGeometry args={[ARENA.x*2,3.4,ARENA.z*2]}/><meshBasicMaterial color="#365a6e" wireframe transparent opacity={0.22}/></mesh>
-    <Stimuli/><FlyModel/><MockEngine/><CameraRig/>
-  </Canvas>
+/** Drifting pollen motes in sunlight. */
+function Pollen() {
+  const ref = useRef<THREE.Points>(null!)
+  const { geo, seeds } = useMemo(() => {
+    const rng = mulberry32(77)
+    const n = 320
+    const arr = new Float32Array(n * 3)
+    const seeds = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      arr[i * 3] = (rng() - 0.5) * 36
+      arr[i * 3 + 1] = 0.4 + rng() * 3.4
+      arr[i * 3 + 2] = (rng() - 0.5) * 36
+      seeds[i] = rng() * 6.28
+    }
+    const geo = new THREE.BufferGeometry()
+    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3))
+    return { geo, seeds }
+  }, [])
+  useFrame(({ clock }, dt) => {
+    const pos = geo.attributes.position as THREE.BufferAttribute
+    const t = clock.elapsedTime
+    for (let i = 0; i < seeds.length; i++) {
+      let x = pos.getX(i) + (0.55 * 0.35 + Math.sin(t * 0.7 + seeds[i]) * 0.08) * dt
+      let z = pos.getZ(i) + 0.22 * 0.35 * dt
+      if (x > 19) x = -19
+      if (z > 19) z = -19
+      pos.setX(i, x); pos.setZ(i, z)
+      pos.setY(i, pos.getY(i) + Math.sin(t + seeds[i]) * 0.03 * dt)
+    }
+    pos.needsUpdate = true
+  })
+  return <points ref={ref} geometry={geo}>
+    <pointsMaterial color="#fff6d8" size={0.045} transparent opacity={0.75} depthWrite={false} />
+  </points>
+}
+
+function ObstacleMesh({ o }: { o: Obstacle }) {
+  const sway = useRef<THREE.Group>(null!)
+  useFrame(({ clock }) => {
+    if (sway.current && (o.kind === 'bush' || o.kind === 'tree' || o.kind === 'flower')) {
+      const t = clock.elapsedTime
+      sway.current.rotation.z = Math.sin(t * 1.1 + o.id) * 0.02
+      sway.current.rotation.x = Math.cos(t * 0.9 + o.id * 1.7) * 0.015
+    }
+  })
+  const [x, y, z] = o.pos
+  if (o.kind === 'rock') return (
+    <mesh position={[x, y + o.height * 0.38, z]} scale={[1, o.height / (o.radius * 1.6), 0.85]}
+      rotation={[0.2, o.id * 1.3, 0.1]} castShadow receiveShadow>
+      <dodecahedronGeometry args={[o.radius, 0]} />
+      <meshStandardMaterial color="#8d9291" roughness={0.95} flatShading />
+    </mesh>
+  )
+  if (o.kind === 'post') return (
+    <group position={[x, y, z]}>
+      <mesh position={[0, o.height / 2, 0]} castShadow>
+        <cylinderGeometry args={[0.07, 0.09, o.height, 8]} />
+        <meshStandardMaterial color="#7a5c3e" roughness={0.9} />
+      </mesh>
+      <mesh position={[0, o.height * 0.72, 0]} rotation={[0, 0.35, Math.PI / 2]} castShadow>
+        <cylinderGeometry args={[0.035, 0.035, 1.7, 6]} />
+        <meshStandardMaterial color="#8a6a48" roughness={0.9} />
+      </mesh>
+    </group>
+  )
+  if (o.kind === 'branch') return (
+    <mesh position={[x, y + 0.14, z]} rotation={[Math.PI / 2.15, 0, o.id * 0.9]} castShadow receiveShadow>
+      <cylinderGeometry args={[0.05, 0.1, 1.9, 7]} />
+      <meshStandardMaterial color="#6b4e33" roughness={0.95} />
+    </mesh>
+  )
+  if (o.kind === 'flower') return (
+    <group position={[x, y, z]} ref={sway}>
+      <mesh position={[0, o.height / 2, 0]} castShadow>
+        <cylinderGeometry args={[0.025, 0.035, o.height, 6]} />
+        <meshStandardMaterial color="#3f7038" roughness={0.9} />
+      </mesh>
+      {[0, 1, 2, 3, 4].map(i => (
+        <mesh key={i} position={[Math.cos(i * 1.257) * 0.16, o.height + 0.04, Math.sin(i * 1.257) * 0.16]} castShadow>
+          <sphereGeometry args={[0.11, 10, 8]} />
+          <meshStandardMaterial color={o.id % 2 ? '#d96c8a' : '#f2c14e'} roughness={0.65} />
+        </mesh>
+      ))}
+      <mesh position={[0, o.height + 0.07, 0]}>
+        <sphereGeometry args={[0.09, 10, 8]} />
+        <meshStandardMaterial color="#7a4a1e" roughness={0.8} />
+      </mesh>
+    </group>
+  )
+  if (o.kind === 'bush') return (
+    <group position={[x, y, z]} ref={sway}>
+      {[[0, 0.62, 0, 0.78], [0.5, 0.45, 0.25, 0.55], [-0.48, 0.5, -0.2, 0.6], [0.1, 0.95, -0.15, 0.55]].map((b, i) => (
+        <mesh key={i} position={[b[0] * o.radius, b[1] * o.height, b[2] * o.radius]}
+          scale={[1, 0.85, 1]} castShadow receiveShadow>
+          <icosahedronGeometry args={[b[3] * o.radius, 1]} />
+          <meshStandardMaterial color={i % 2 ? '#4a7a3e' : '#3c6b34'} roughness={1} flatShading />
+        </mesh>
+      ))}
+    </group>
+  )
+  // tree
+  return (
+    <group position={[x, y, z]}>
+      <mesh position={[0, o.height * 0.32, 0]} castShadow>
+        <cylinderGeometry args={[o.radius * 0.55, o.radius, o.height * 0.64, 9]} />
+        <meshStandardMaterial color="#6b4e33" roughness={0.95} />
+      </mesh>
+      <group ref={sway} position={[0, o.height * 0.64, 0]}>
+        {[[0, 0.9, 0, 1.5], [0.9, 0.45, 0.3, 1.05], [-0.85, 0.55, -0.25, 1.1], [0.15, 1.65, -0.2, 1.0]].map((b, i) => (
+          <mesh key={i} position={[b[0], b[1], b[2]]} castShadow>
+            <icosahedronGeometry args={[b[3], 1]} />
+            <meshStandardMaterial color={i % 2 ? '#527f42' : '#406e35'} roughness={1} flatShading />
+          </mesh>
+        ))}
+      </group>
+    </group>
+  )
+}
+
+/** Food: fruit slice + sugar droplet + rising odor plume particles. */
+function FoodMesh({ pos, id }: { pos: Vec3; id: number }) {
+  const plume = useRef<THREE.Points>(null!)
+  const geo = useMemo(() => {
+    const rng = mulberry32(id * 31 + 5)
+    const n = 46
+    const arr = new Float32Array(n * 3)
+    for (let i = 0; i < n; i++) {
+      arr[i * 3] = (rng() - 0.5) * 0.5
+      arr[i * 3 + 1] = rng() * 1.7
+      arr[i * 3 + 2] = (rng() - 0.5) * 0.5
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3))
+    return g
+  }, [id])
+  useFrame((_, dt) => {
+    const attr = geo.attributes.position as THREE.BufferAttribute
+    for (let i = 0; i < attr.count; i++) {
+      let y = attr.getY(i) + dt * 0.42
+      let x = attr.getX(i) + dt * 0.55 * 0.55 // plume drifts downwind
+      let z = attr.getZ(i) + dt * 0.22 * 0.55
+      if (y > 1.8) { y = 0; x = (Math.random() - 0.5) * 0.4; z = (Math.random() - 0.5) * 0.4 }
+      attr.setXYZ(i, x, y, z)
+    }
+    attr.needsUpdate = true
+  })
+  return (
+    <group position={pos}>
+      <mesh position={[0, -0.14, 0]} castShadow receiveShadow>
+        <cylinderGeometry args={[0.42, 0.46, 0.16, 20]} />
+        <meshStandardMaterial color="#e8862e" roughness={0.55} />
+      </mesh>
+      <mesh position={[0, -0.04, 0]}>
+        <cylinderGeometry args={[0.36, 0.36, 0.05, 20]} />
+        <meshStandardMaterial color="#f6c453" roughness={0.4} />
+      </mesh>
+      <mesh position={[0.12, 0.05, 0.08]}>
+        <sphereGeometry args={[0.13, 16, 12]} />
+        <meshStandardMaterial color="#fff3d6" roughness={0.15} transparent opacity={0.85} />
+      </mesh>
+      <points ref={plume} geometry={geo}>
+        <pointsMaterial color="#f2a541" size={0.07} transparent opacity={0.55} depthWrite={false} />
+      </points>
+    </group>
+  )
+}
+
+function ThreatMesh() {
+  const ref = useRef<THREE.Group>(null!)
+  const shadow = useRef<THREE.Mesh>(null!)
+  useFrame(({ clock }) => {
+    const t = clock.elapsedTime
+    const p = simRef.threatFrom
+    ref.current.position.set(p[0], p[1] + Math.sin(t * 9) * 0.06, p[2])
+    const st = simRef.sim
+    ref.current.lookAt(st.pos[0], st.pos[1], st.pos[2])
+    shadow.current.position.set(p[0], terrainHeight(p[0], p[2]) + 0.03, p[2])
+  })
+  return <>
+    <group ref={ref}>
+      <mesh castShadow>
+        <sphereGeometry args={[0.52, 24, 18]} />
+        <meshStandardMaterial color="#33302e" roughness={0.6} />
+      </mesh>
+      <mesh position={[0, -0.08, -0.55]} rotation={[-Math.PI / 2.4, 0, 0]} castShadow>
+        <coneGeometry args={[0.2, 0.55, 12]} />
+        <meshStandardMaterial color="#c63b32" roughness={0.5} />
+      </mesh>
+      {[-1, 1].map(s => (
+        <mesh key={s} position={[s * 0.85, 0.12, 0.1]} rotation={[0, 0, s * 0.35]} castShadow>
+          <boxGeometry args={[1.15, 0.05, 0.42]} />
+          <meshStandardMaterial color="#45413d" roughness={0.7} />
+        </mesh>
+      ))}
+    </group>
+    <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]}>
+      <circleGeometry args={[0.85, 24]} />
+      <meshBasicMaterial color="#1c2a1a" transparent opacity={0.32} depthWrite={false} />
+    </mesh>
+  </>
+}
+
+export default function FlyEnvironment() {
+  const obstacles = useSimStore(s => s.obstacles)
+  const foods = useSimStore(s => s.foods)
+  const threatActive = useSimStore(s => s.threatActive)
+  const lightOn = useSimStore(s => s.lightOn)
+  useEffect(() => { document.title = 'Fly-LLM-Brain — outdoor Drosophila simulator' }, [])
+  return (
+    <Canvas shadows dpr={[1, 1.75]} camera={{ position: [4.5, 3.4, 11], fov: 48 }} gl={{ antialias: true }}>
+      <fog attach="fog" args={['#cfe0e4', 26, 78]} />
+      <Sky />
+      <ambientLight intensity={lightOn ? 0.55 : 0.3} />
+      <hemisphereLight args={['#bcd9ea', '#5d7a4a', lightOn ? 0.75 : 0.4]} />
+      <directionalLight
+        position={lightOn ? [16, 22, 9] : [-12, 14, -8]}
+        intensity={lightOn ? 2.5 : 0.65}
+        castShadow
+        shadow-mapSize={[2048, 2048]}
+        shadow-camera-left={-20} shadow-camera-right={20}
+        shadow-camera-top={20} shadow-camera-bottom={-20}
+        shadow-camera-far={60}
+      />
+      <Terrain />
+      <GroundCover />
+      <Pollen />
+      {obstacles.map(o => <ObstacleMesh key={o.id} o={o} />)}
+      {foods.map(f => <FoodMesh key={f.id} id={f.id} pos={f.pos} />)}
+      {threatActive && <ThreatMesh />}
+      <FlyModel />
+      <MockEngine />
+      <CameraRig />
+    </Canvas>
+  )
 }

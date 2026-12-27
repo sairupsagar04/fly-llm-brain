@@ -14,12 +14,13 @@ export default function FlyModel(){
   },[])
   useFrame(({clock})=>{
     const t=clock.elapsedTime
-    root.current.position.set(...simRef.pos)
-    root.current.rotation.y=simRef.heading
-    const speed=Math.hypot(simRef.vel[0],simRef.vel[2])
-    body.current.rotation.set(simRef.rot[0],0,simRef.rot[2])
+    const st=simRef.sim
+    root.current.position.set(...st.pos)
+    root.current.rotation.y=st.heading
+    const speed=Math.hypot(st.vel[0],st.vel[2])
+    body.current.rotation.set(st.pitch,0,st.roll)
     body.current.position.y=Math.sin(t*9)*0.012
-    const flap=Math.sin(t*(55+simRef.wing_speed*45))*(0.55+simRef.wing_speed*0.35)
+    const flap=st.landed?Math.sin(t*3)*0.06:Math.sin(t*(55+st.wing_speed*45))*(0.55+st.wing_speed*0.35)
     wingL.current.rotation.z=0.25+flap; wingR.current.rotation.z=-0.25-flap
     legs.current.forEach((l,i)=>{ if(l) l.rotation.x=Math.sin(t*7+i*1.7)*0.12*(1-speed*0.3) })
   })

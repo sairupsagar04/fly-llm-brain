@@ -1,0 +1,157 @@
+import { describe, it, expect } from 'vitest'
+import {
+  castVisionRays, createSim, evolveGeneration, initialPopulation, mutate,
+  mulberry32, odorAt, policyForward, runEpisode, seedGenome, sense, stepSim,
+  terrainHeight, GENOME_LEN, type Env, type Obstacle,
+} from './engine'
+import { normalizePayload } from '../services/api'
+
+const rock = (x: number, z: number): Obstacle =>
+  ({ id: 1, kind: 'rock', pos: [x, terrainHeight(x, z), z], radius: 0.8, height: 2.4 })
+const env = (patch: Partial<Env> = {}): Env =>
+  ({ obstacles: [], foods: [], threat: null, lightOn: true, ...patch })
+const foodEnv = env({ foods: [{ id: 1, pos: [-2.6, terrainHeight(-2.6, -4.6) + 0.32, -4.6] }] })
+
+describe('terrain & sensing', () => {
+  it('terrain is flat-ish at centre, hilly outside, always finite', () => {
+    expect(Math.abs(terrainHeight(0, 0))).toBeLessThan(0.05)
+    expect(Number.isFinite(terrainHeight(30, -25))).toBe(true)
+    expect(Math.abs(terrainHeight(24, 18))).toBeGreaterThan(0.1)
+  })
+  it('7 vision rays: obstacle ahead hits centre ray, clear elsewhere', () => {
+    const rays = castVisionRays([0, 1.4, 0], 0, [rock(0, -2.5)])
+    expect(rays).toHaveLength(7)
+    expect(rays[3]).toBeGreaterThan(1.2)
+    expect(rays[3]).toBeLessThan(2.2)
+    expect(rays[0]).toBe(Infinity)
+    const s = sense([0, 1.4, 0], 0, env({ obstacles: [rock(0, -2.5)] }))
+    expect(s.vision_center).toBeGreaterThan(0.4)
+  })
+  it('obstacle on the right raises vision_right only', () => {
+    const s = sense([0, 1.4, 0], 0, env({ obstacles: [rock(1.6, -1.6)] }))
+    expect(s.vision_right).toBeGreaterThan(s.vision_left + 0.15)
+  })
+  it('bilateral odor: food on left smells stronger on left antenna', () => {
+    const e = env({ foods: [{ id: 1, pos: [-1.2, 1.2, -0.6] }] })
+    const s = sense([0, 1.4, 0], 0, e)
+    expect(s.odor_left).toBeGreaterThan(s.odor_right)
+    expect(s.odor).toBeGreaterThan(0.25)
+  })
+  it('odor falls off with distance and stretches downwind', () => {
+    const foods = [{ id: 1, pos: [0, 0.3, 0] as [number, number, number] }]
+    expect(odorAt([0.5, 0.6, 0], foods)).toBeGreaterThan(odorAt([4, 0.6, 0], foods))
+    // wind blows +x: downwind point smells more than equal-distance upwind
+    expect(odorAt([2.2, 0.6, 0.9], foods)).toBeGreaterThan(odorAt([-2.2, 0.6, -0.9], foods))
+  })
+})
+
+describe('policy & evolution', () => {
+  it('policy forward returns bounded outputs', () => {
+    const s = sense([0, 1.4, 0], 0, foodEnv)
+    const out = policyForward(seedGenome(7), s)
+    expect(Math.abs(out.turn)).toBeLessThanOrEqual(1)
+    expect(out.thrust).toBeGreaterThanOrEqual(0)
+    expect(out.thrust).toBeLessThanOrEqual(1)
+    expect(seedGenome(7)).toHaveLength(GENOME_LEN)
+  })
+  it('mutation changes some weights, keeps length', () => {
+    const g = seedGenome(7)
+    const m = mutate(g, mulberry32(3), 0.5, 0.4)
+    expect(m).toHaveLength(GENOME_LEN)
+    expect([...m].some((v, i) => v !== g[i])).toBe(true)
+  })
+  it('headless episode: seeded genome forages and lands on food', () => {
+    const r = runEpisode(seedGenome(7), foodEnv, 123, 30)
+    expect(r.landed).toBe(true)
+    expect(r.fitness).toBeGreaterThan(5) // +10 landing dominates
+  })
+  it('evolution keeps elites: best fitness never regresses vs population best', () => {
+    const pop = initialPopulation(12, 7)
+    const before = Math.max(...pop.map((g, i) => runEpisode(g, foodEnv, 100 * 131 + i * 17 + 5).fitness))
+    const gen = evolveGeneration(pop, foodEnv, 100)
+    expect(gen.population).toHaveLength(12)
+    expect(gen.bestFitness).toBeCloseTo(before, 5)
+    expect(gen.successRate).toBeGreaterThan(0)
+  })
+  it('two generations run and produce finite fitness', () => {
+    let pop = initialPopulation(12, 7)
+    for (let g = 0; g < 2; g++) {
+      const r = evolveGeneration(pop, foodEnv, 200 + g)
+      pop = r.population
+      expect(Number.isFinite(r.bestFitness)).toBe(true)
+      expect(Number.isFinite(r.meanFitness)).toBe(true)
+    }
+  })
+})
+
+describe('behaviour state machine', () => {
+  it('looming threat → EVADING with escape thrust away', () => {
+    const st = createSim(5, [0, 1.6, 0])
+    st.heading = 0
+    stepSim(st, env({ threat: [0, 1.8, -1.6] }), seedGenome(7), 1 / 60)
+    expect(st.state).toBe('EVADING')
+    expect(st.motor.escape).toBeGreaterThan(0.4)
+  })
+  it('close obstacle → AVOIDING and banks away', () => {
+    const st = createSim(5, [0, 1.4, 0])
+    st.heading = 0
+    stepSim(st, env({ obstacles: [rock(0.7, -1.3)] }), seedGenome(7), 1 / 60)
+    expect(st.state).toBe('AVOIDING')
+    expect(st.motor.left_turn).toBeGreaterThan(st.motor.right_turn)
+  })
+  it('odor present → FORAGING; empty meadow → CRUISING', () => {
+    const st = createSim(5, [0, 1.5, -1])
+    st.heading = 0
+    stepSim(st, foodEnv, seedGenome(7), 1 / 60)
+    expect(st.state).toBe('FORAGING')
+    const st2 = createSim(5, [0, 1.8, 6])
+    stepSim(st2, env(), seedGenome(7), 1 / 60)
+    expect(st2.state).toBe('CRUISING')
+  })
+  it('collision costs −5 and pushes the fly out', () => {
+    const st = createSim(5, [0, 1.2, 0])
+    st.heading = 0
+    const before = st.reward
+    stepSim(st, env({ obstacles: [rock(0, -0.4)] }), seedGenome(7), 1 / 60)
+    expect(st.collisions).toBe(1)
+    expect(st.reward).toBeLessThan(before - 4)
+  })
+  it('landing on food gives +10 and LANDED state, then takeoff', () => {
+    const st = createSim(5, [-2.6, terrainHeight(-2.6, -4.6) + 0.62, -4.35])
+    st.heading = Math.PI
+    for (let i = 0; i < 240 && !st.landed; i++) stepSim(st, foodEnv, seedGenome(7), 1 / 60)
+    expect(st.landed).toBe(true)
+    expect(st.state).toBe('LANDED')
+    expect(st.reward).toBeGreaterThan(8)
+    for (let i = 0; i < 60 * 4 && st.landed; i++) stepSim(st, foodEnv, seedGenome(7), 1 / 60)
+    expect(st.landed).toBe(false)
+  })
+  it('fly stays in the open world (soft bound, no walls)', () => {
+    const st = createSim(9, [24, 2.2, 0])
+    st.heading = Math.PI / 2 // heading +x, outward
+    for (let i = 0; i < 60 * 12; i++) stepSim(st, env(), seedGenome(7), 1 / 60)
+    expect(Math.hypot(st.pos[0], st.pos[2])).toBeLessThan(34)
+    expect(st.pos[1]).toBeGreaterThan(terrainHeight(st.pos[0], st.pos[2]))
+  })
+})
+
+describe('backend payload normalisation (Option B)', () => {
+  it('accepts legacy indoor payload and maps states/channels', () => {
+    const p = normalizePayload({
+      tick: 142,
+      fly: { pos: [0, 1.2, 0], vel: [0.5, 0, -0.2], rot: [0, 0.4, 0.1], wing_speed: 1 },
+      sensory: { vision_left: 0.85, vision_right: 0.1, looming: 0.9, odor: 0.4 },
+      motor: { left_turn: 0.1, right_turn: 0.92, thrust: 0.8, escape: 0.75 },
+      state: 'ESCAPING',
+      llm: { prompt_summary: 'Looming left', active_neurons: ['LC4_L', 'GF_L'], reasoning: 'escape', latency_ms: 118 },
+    })
+    expect(p).not.toBeNull()
+    expect(p!.state).toBe('EVADING')
+    expect(p!.sensory.odor_left).toBeCloseTo(0.2)
+    expect(p!.llm.latency_ms).toBe(118)
+  })
+  it('rejects malformed payloads', () => {
+    expect(normalizePayload(null)).toBeNull()
+    expect(normalizePayload({ tick: 'x' })).toBeNull()
+  })
+})

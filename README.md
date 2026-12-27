@@ -94,21 +94,48 @@ top actions apply only to the synthetic sample. Visualisation node order is
 file order — no anatomical layout is implied.
 
 ## Frontend — Fly-LLM-Brain simulator (`frontend/`)
-React + TypeScript + Vite + Tailwind, Three.js via React Three Fiber/drei,
-Zustand. Strict 8:2 split: 3D lab arena (procedural articulated Drosophila,
-obstacles, looming threat, food plume, light toggle, Free Orbit / Follow Fly /
-Fly-Eye POV, floating toolbar) + 20% brain/LLM telemetry board (min 280px:
-status/tick/state, 3-layer connectome SVG with excitatory/inhibitory edges,
-motor bars, LLM reasoning feed, event log). 60fps pose/telemetry lives in a
-mutable ref outside React; Zustand publishes at 10 Hz — no setState in useFrame.
+React 19 + TypeScript + Vite + Tailwind 4, Three.js via React Three
+Fiber/drei, Zustand. Strict 8:2 split (left `flex-[8]`, right `flex-[2]`
+min 280px), solid lab panels, 1px borders, monospace telemetry, no
+glassmorphism/blur.
+
+**Open outdoor world** (replaces the indoor box): rolling meadow terrain
+with vertex-colour grass, gradient sky dome, fog, sun + shadows, 1,400
+instanced grass tufts + 260 instanced blooms, swaying bushes/trees/flowers,
+drifting pollen, fence posts, rocks, branches. Click terrain (Place
+Food / Place Obstacle / Place Threat modes) to drop fruit-slice food with a
+wind-drifted odor plume, natural obstacles, or a looming predator swoop
+(with ground shadow). Cameras: Follow Fly (chase, default), Free Orbit,
+Fly-Eye POV.
+
+**Autonomous behaviour** (`src/sim/engine.ts`, pure/headless-testable):
+7 analytic compound-eye rays (ray-vs-cylinder, never raycasting
+InstancedMesh), bilateral antennae odor (inverse-square, plume stretched
+downwind), state machine CRUISING (saccades, hover/dart) / AVOIDING (bank +
+climb) / FORAGING (crosswind odor casting, slow approach, land + feed +
+take off) / EVADING (looming burst, steep roll) / LANDED. Soft world bound,
+no walls.
+
+**Training (Option A, in-browser):** neuroevolutionary MLP policy
+(8 sensory → 10 hidden → 4 motor) blended under fixed reflexes. Train
+toggle with 1x/5x/20x speed, episode/generation counters, reward and
+success-rate readouts, best-fitness-per-generation sparkline. Each episode
+boundary evaluates a population of 12 genomes in headless rollouts of the
+same step function, keeps elites, breeds crossover/mutation children.
+Rewards: +1.0/s max for closing on food, +10 landing, −5 collision,
+−0.1/s circling. Honest scope: synthetic world, reflex+policy hybrid — not
+the Python connectome and not a biological training claim.
+
+60fps pose/telemetry lives in a mutable ref outside React; Zustand
+publishes at 10 Hz — no setState in useFrame.
 
 ```bash
 cd frontend && npm install && npm run dev   # http://localhost:5173
 npm test && npm run build
 ```
-Backend contract: WebSocket `VITE_WS_URL` (default derived from
-`VITE_API_URL=http://localhost:8000` → `ws://localhost:8000/ws`) emitting the
-per-tick JSON payload (tick/fly/sensory/motor/state/llm). No backend detected
-→ labelled **Mock Mode** with a built-in mock connectome loop (obstacle
-avoidance, looming escape, odor approach, simulated LLM logs — explicitly
-labelled mock, no Ollama call).
+Backend contract (Option B): WebSocket `VITE_WS_URL` (default derived from
+`VITE_API_URL=http://localhost:8000` → `ws://localhost:8000/ws`) emitting
+per-tick JSON (tick/fly/sensory/motor/state/llm, optional training), so a
+Python PPO/connectome service can stream weights/telemetry to the same UI.
+Legacy indoor payloads are normalised (ESCAPING→EVADING etc.). No backend
+detected → labelled **Mock Mode** (simulated telemetry, no Ollama call).
