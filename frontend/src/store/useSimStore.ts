@@ -1,17 +1,37 @@
 import { create } from 'zustand'
 import {
   createSim, initialPopulation, pushOutXZ, seedGenome, terrainHeight,
-  type FlightState, type Food, type Genome, type Motor, type Obstacle,
-  type ObstacleKind, type Sensory, type SimState, type Vec3,
+  type ControlMode, type FlightState, type Food, type Genome, type Motor,
+  type Obstacle, type ObstacleKind, type Sensory, type SimState, type Vec3,
 } from '../sim/engine'
 
-export type { FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
+export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
 export type CameraMode = 'orbit' | 'chase' | 'pov'
 export type PlacementMode = 'none' | 'food' | 'obstacle' | 'threat'
+export type LlmStatus = 'offline' | 'idle' | 'pending' | 'ok'
 export interface LlmInfo {
+  status: LlmStatus
   prompt_summary: string; sensory_injection: Record<string, number>
-  interpreted_intent: string; active_neurons: string[]; reasoning: string; latency_ms: number
+  interpreted_intent: string; active_neurons: string[]; reasoning: string
+  latency_ms: number; provenance: string
 }
+export interface PathwayNode { id: string; role: string; label: string; activation: number }
+export interface PathwayEdge {
+  pre: string; post: string; weight: number; sign: 1 | -1
+  transmitter: string; contribution: number
+}
+export interface Pathways {
+  nodes: PathwayNode[]; edges: PathwayEdge[]
+  top_motor_chain: string[]; caveat: string; source: string
+}
+export interface BackendHealth {
+  llm_status: string
+  connectome: { source_label: string; neurons: number; edges: number
+                sign_counts?: Record<string, number> } | null
+  ollama: { available: boolean; model: string | null }
+}
+export type SourceMode = 'auto' | 'live' | 'mock'
+export type ConnectionState = 'mock' | 'connected' | 'connecting' | 'connectome-only'
 export interface TrainingInfo {
   enabled: boolean; speed: 1 | 5 | 20; episode: number; generation: number
   reward: number; bestFitness: number; meanFitness: number; successRate: number
@@ -22,6 +42,10 @@ export interface TickPayload {
   fly: { pos: Vec3; vel: Vec3; rot: Vec3; wing_speed: number }
   sensory: Sensory; motor: Motor; state: FlightState; llm: LlmInfo
   training?: TrainingInfo
+  pathways?: Pathways
+  mode?: ControlMode
+  motor_raw?: Record<string, number>
+  world?: { obstacles: Obstacle[]; foods: Food[]; threat: Vec3 | null; light_on: boolean }
 }
 export interface SimEvent { tick: number; text: string }
 
@@ -40,6 +64,12 @@ export const trainingRef: TrainingInfo = {
   enabled: false, speed: 1, episode: 1, generation: 0,
   reward: 0, bestFitness: 0, meanFitness: 0, successRate: 0, history: [],
 }
+
+/** Registered by App when the backend client exists. Store actions
+ *  mirror user mutations to the server; local state still updates so
+ *  browser-fallback mode works identically. */
+export const backendRef: { send: ((msg: Record<string, unknown>) => void) | null } = { send: null }
+const sendMut = (msg: Record<string, unknown>) => backendRef.send?.(msg)
 
 let nextId = 100
 const ob = (kind: ObstacleKind, x: number, z: number, radius: number, height: number): Obstacle =>
@@ -74,11 +104,18 @@ interface SimStore {
   tick: number; state: FlightState; sensory: Sensory; motor: Motor; llm: LlmInfo
   events: SimEvent[]; obstacles: Obstacle[]; foods: Food[]
   paused: boolean; cameraMode: CameraMode
-  connection: 'mock' | 'connected' | 'connecting'
+  connection: ConnectionState
+  source: SourceMode
+  controlMode: ControlMode
+  pathways: Pathways | null
+  health: BackendHealth | null
   lightOn: boolean; threatActive: boolean; placement: PlacementMode
   training: TrainingInfo
   setTelemetry: (p: TickPayload) => void
-  setConnection: (c: SimStore['connection']) => void
+  setConnection: (c: ConnectionState) => void
+  setSource: (s: SourceMode) => void
+  setControlMode: (m: ControlMode) => void
+  setHealth: (h: BackendHealth | null) => void
   setPlacement: (m: PlacementMode) => void
   placeAt: (point: Vec3) => void
   addObstacle: () => void; removeObstacle: () => void
@@ -89,12 +126,10 @@ interface SimStore {
 }
 
 const initialLlm: LlmInfo = {
-  prompt_summary: 'Meadow nominal; odor gradient weak, no looming stimulus.',
-  sensory_injection: { vision_center: 0.05, odor_left: 0.08, odor_right: 0.1 },
-  interpreted_intent: 'Cruise with saccades, sample the odor plume.',
-  active_neurons: ['LC4', 'ORN', 'DNa02'],
-  reasoning: 'Mock translator only — no backend/Ollama call made.',
-  latency_ms: 0,
+  status: 'offline',
+  prompt_summary: '', sensory_injection: {},
+  interpreted_intent: '', active_neurons: [], reasoning: '',
+  latency_ms: 0, provenance: 'none',
 }
 
 export const useSimStore = create<SimStore>((set, get) => ({
@@ -103,6 +138,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   events: [{ tick: 0, text: 't=0 | Outdoor mock simulation started' }],
   obstacles: defaultObstacles(), foods: defaultFoods(),
   paused: false, cameraMode: 'chase', connection: 'connecting',
+  source: 'auto', controlMode: 'connectome_rate', pathways: null, health: null,
   lightOn: true, threatActive: false, placement: 'none',
   training: { ...trainingRef },
   setTelemetry: (p) => set(s => {
@@ -117,9 +153,18 @@ export const useSimStore = create<SimStore>((set, get) => ({
     return {
       tick: p.tick, state: p.state, sensory: p.sensory, motor: p.motor, llm: p.llm, events,
       training: p.training ? { ...p.training, history: [...p.training.history] } : s.training,
+      pathways: p.pathways ?? s.pathways,
+      ...(p.world ? {
+        obstacles: p.world.obstacles, foods: p.world.foods,
+        lightOn: p.world.light_on, threatActive: !!p.world.threat,
+      } : {}),
     }
   }),
   setConnection: (connection) => set({ connection }),
+  setSource: (source) => set({ source }),
+  setControlMode: (controlMode) => {
+    sendMut({ type: 'set_mode', mode: controlMode }); set({ controlMode }) },
+  setHealth: (health) => set({ health }),
   setPlacement: (placement) => set({ placement }),
   placeAt: (point) => {
     const mode = get().placement
@@ -127,12 +172,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
     point = pushOutXZ(point, simRef.sim.pos, 2.6) // never spawn on the fly/camera
     const y = terrainHeight(point[0], point[2])
     if (mode === 'food') {
+      sendMut({ type: 'place_food', pos: point })
       set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [point[0], y + 0.32, point[2]] as Vec3 }] }))
     } else if (mode === 'obstacle') {
       const kinds: ObstacleKind[] = ['rock', 'bush', 'post', 'branch']
       const kind = kinds[nextId % kinds.length]
       const dims: Record<string, [number, number]> = { rock: [0.55, 0.55], bush: [0.65, 0.9], post: [0.11, 1.2], branch: [0.45, 0.3] }
       const [radius, height] = dims[kind]
+      sendMut({ type: 'place_obstacle', pos: point, kind })
       set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [point[0], y, point[2]] as Vec3, radius, height }] }))
     } else if (mode === 'threat') {
       get().triggerThreat([point[0], y + 2.2, point[2]])
@@ -146,9 +193,11 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const kind = kinds[nextId % kinds.length]
     const dims: Record<string, [number, number]> = { rock: [0.55, 0.55], bush: [0.65, 0.9], post: [0.11, 1.2], flower: [0.25, 0.5] }
     const [radius, height] = dims[kind]
+    sendMut({ type: 'place_obstacle', pos: [x, 0, z], kind })
     set(s => ({ obstacles: [...s.obstacles, { id: nextId++, kind, pos: [x, terrainHeight(x, z), z] as Vec3, radius, height }] }))
   },
-  removeObstacle: () => set(s => ({ obstacles: s.obstacles.slice(0, -1) })),
+  removeObstacle: () => { sendMut({ type: 'remove_obstacle' })
+    set(s => ({ obstacles: s.obstacles.slice(0, -1) })) },
   triggerThreat: (at) => {
     const st = simRef.sim
     const target: Vec3 = at ?? [
@@ -159,22 +208,27 @@ export const useSimStore = create<SimStore>((set, get) => ({
     simRef.threatPos = [...target] as Vec3
     simRef.threatFrom = [target[0] + 5, target[1] + 3.2, target[2] - 5]
     simRef.threatUntil = st.time + 3.2
+    sendMut({ type: 'spawn_threat', pos: target })
     set({ threatActive: true })
   },
   dropFood: () => {
     const a = Math.random() * Math.PI * 2, r = 4.5 + Math.random() * 3.5
     const [x, , z] = pushOutXZ([Math.cos(a) * r, 0, Math.sin(a) * r], simRef.sim.pos, 3.5)
+    sendMut({ type: 'place_food', pos: [x, 0, z] })
     set(s => ({ foods: [...s.foods.slice(-5), { id: nextId++, pos: [x, terrainHeight(x, z) + 0.32, z] as Vec3 }] }))
   },
-  togglePause: () => set(s => ({ paused: !s.paused })),
+  togglePause: () => { const paused = !get().paused
+    sendMut({ type: 'pause', paused }); set({ paused }) },
   resetFly: () => {
+    sendMut({ type: 'reset' })
     simRef.sim = createSim(11 + Math.floor(Math.random() * 1000))
     simRef.threatUntil = 0
     simRef.episodeTime = 0
     set({ threatActive: false })
   },
   setCamera: (cameraMode) => set({ cameraMode }),
-  toggleLight: () => set(s => ({ lightOn: !s.lightOn })),
+  toggleLight: () => { const on = !get().lightOn
+    sendMut({ type: 'set_light', on }); set({ lightOn: on }) },
   setTraining: (patch) => {
     Object.assign(trainingRef, patch)
     set(s => ({ training: { ...s.training, ...patch } }))

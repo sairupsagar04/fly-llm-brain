@@ -19,6 +19,15 @@ from pathlib import Path
 ROLES = ("sensory", "interneuron", "motor")
 MODALITIES = ("vision", "olfaction", "mechanosensory",
               "gustatory", "thermosensory", "hygrosensory")
+# Bilateral / spatial sensory channels. A sensory neuron's ``modality``
+# may be a legacy modality above OR one of these channels, so raycast
+# vision (left/centre/right), looming and bilateral antennae map onto
+# distinct sensory populations instead of one broadcast scalar.
+CHANNELS = ("vision_left", "vision_center", "vision_right", "looming",
+            "odor_left", "odor_right")
+CHANNEL_PARENT = {"vision_left": "vision", "vision_center": "vision",
+                  "vision_right": "vision", "looming": "vision",
+                  "odor_left": "olfaction", "odor_right": "olfaction"}
 
 # Neurotransmitter -> assumed sign. This is a stated modelling assumption,
 # not a measurement: in Drosophila, acetylcholine is the main excitatory
@@ -117,7 +126,7 @@ def load_neurons(path, strict=False) -> list[Neuron]:
             problems.append(f"neuron {r['id']}: unknown role {role!r} (kept as interneuron)")
             role = "interneuron"
         modality = str(r.get("modality", "")).strip().lower()
-        if role == "sensory" and modality and modality not in MODALITIES:
+        if role == "sensory" and modality and modality not in MODALITIES + CHANNELS:
             problems.append(f"neuron {r['id']}: unknown modality {modality!r}")
         nt = str(r.get("neurotransmitter", r.get("transmitter",
                  r.get("nt", ""))) or "").strip().lower()
@@ -298,8 +307,9 @@ def validate_connectome(conn: Connectome) -> dict:
     roles = Counter(n.role for n in conn.neurons)
     if not roles.get("sensory"): warnings.append("no sensory neurons: nothing can be stimulated")
     if not roles.get("motor"): warnings.append("no motor neurons: no readout possible")
-    missing_mod = [m for m in MODALITIES
-                   if not any(n.role == "sensory" and n.modality == m for n in conn.neurons)]
+    present = {CHANNEL_PARENT.get(n.modality, n.modality)
+               for n in conn.neurons if n.role == "sensory"}
+    missing_mod = [m for m in MODALITIES if m not in present]
     if missing_mod and roles.get("sensory"):
         warnings.append("no sensory neurons for modalities: " + ", ".join(missing_mod))
     unnamed_motor = sum(1 for n in conn.neurons if n.role == "motor" and not n.action)
@@ -413,8 +423,66 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
 
 
 def sensory_from_modalities(conn: Connectome, modalities: dict[str, float]) -> dict[str, float]:
+    """Legacy modality broadcast. A legacy modality also drives its
+    bilateral child channels (vision -> vision_left/center/right/looming,
+    olfaction -> odor_left/right) so old scenario code keeps working on
+    channel-labelled graphs. Channel keys in ``modalities`` are honoured
+    directly and win over the parent broadcast for that channel."""
     out = {}
     for n in conn.by_role("sensory"):
         if n.modality in modalities:
-            out[n.id] = max(0.0, min(1.0, float(modalities[n.modality])))
+            v = modalities[n.modality]
+        elif CHANNEL_PARENT.get(n.modality) in modalities:
+            v = modalities[CHANNEL_PARENT[n.modality]]
+        else:
+            continue
+        out[n.id] = max(0.0, min(1.0, float(v)))
     return out
+
+
+def sensory_from_channels(conn: Connectome, channels: dict[str, float]) -> dict[str, float]:
+    """Map bilateral channels onto distinct sensory populations.
+
+    Exact channel-labelled neurons win. On a legacy graph with only
+    modality-labelled sensory neurons, the vision population is split
+    into left/centre/right thirds (looming drives all of it) and the
+    olfaction population into left/right halves -- a stated fallback,
+    reported by ``channel_coverage`` so it is never silent.
+    """
+    out: dict[str, float] = {}
+    sensory = conn.by_role("sensory")
+    by_mod: dict[str, list] = {}
+    for n in sensory:
+        by_mod.setdefault(n.modality, []).append(n)
+    def put(neurons, v):
+        for n in neurons:
+            out[n.id] = max(out.get(n.id, 0.0), max(0.0, min(1.0, float(v))))
+    for ch, v in channels.items():
+        if ch in by_mod:
+            put(by_mod[ch], v)
+        elif ch in CHANNEL_PARENT:
+            parent = by_mod.get(CHANNEL_PARENT[ch], [])
+            if not parent:
+                continue
+            if ch == "looming":
+                put(parent, v)
+            elif ch.startswith("vision_"):
+                third = max(1, len(parent) // 3)
+                part = {"vision_left": parent[:third],
+                        "vision_center": parent[third:2 * third] or parent,
+                        "vision_right": parent[2 * third:] or parent}[ch]
+                put(part, v)
+            else:  # odor_left / odor_right
+                half = max(1, len(parent) // 2)
+                put(parent[:half] if ch == "odor_left" else parent[half:] or parent, v)
+        elif ch in MODALITIES:
+            put(by_mod.get(ch, []), v)
+    return out
+
+
+def channel_coverage(conn: Connectome) -> dict:
+    """Which bilateral channels have dedicated neurons vs legacy fallback."""
+    mods = {n.modality for n in conn.by_role("sensory")}
+    return {ch: ("dedicated" if ch in mods else
+                 "legacy_split" if CHANNEL_PARENT[ch] in mods else "missing")
+            for ch in CHANNELS}

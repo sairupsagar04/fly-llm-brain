@@ -64,7 +64,10 @@ class TestSignSemantics(unittest.TestCase):
     def test_dale_pre_neuron_transmitter_and_mixed_sign_report(self):
         c = sample()
         self.assertIn("mixed_sign_pre_neurons", c.load_report)
-        self.assertEqual(c.load_report["sign_counts"]["unknown"], c.edges)
+        # bundled synthetic now carries explicit E/I transmitters
+        self.assertEqual(c.load_report["sign_counts"]["unknown"], 0)
+        self.assertGreater(c.load_report["sign_counts"]["inhibitory"], 0)
+        self.assertEqual(c.load_report["mixed_sign_pre_neurons"], 0)
 
     def test_ei_gains_and_saturation_diagnostics(self):
         c = sample()
@@ -88,7 +91,7 @@ class TestCache(unittest.TestCase):
             c2, i2 = load_connectome_cached(*args, source_label="SYNTHETIC SAMPLE")
             self.assertEqual((i1["cache"], i2["cache"]), ("miss", "hit"))
             self.assertEqual(c1.weights, c2.weights)
-            self.assertEqual(c1.index["S_vision_0"], c2.index["S_vision_0"])
+            self.assertEqual(c1.index["S_looming_0"], c2.index["S_looming_0"])
             _c3, i3 = load_connectome_cached(*args, source_label="OTHER")
             self.assertEqual(i3["cache"], "miss")  # params are in the key
 
@@ -113,8 +116,8 @@ class TestAblations(unittest.TestCase):
 
     def test_ablation_report_and_pathways(self):
         report = run_ablation(sample(), {"vision": 0.95}, seeds=(0, 1))
-        self.assertEqual(report["baseline_top"], "flight")
-        self.assertIn("delta_vs_control_mean", report["summary"]["flight"])
+        self.assertEqual(report["baseline_top"], "escape_jump")
+        self.assertIn("delta_vs_control_mean", report["summary"]["escape_jump"])
         self.assertTrue(report["pathways"]["top_edges"])
         self.assertEqual(report["pathways"]["top_motor_chain"][-1]["role"], "motor")
         json.dumps(report, default=str)

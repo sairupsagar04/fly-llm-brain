@@ -1,8 +1,8 @@
-import { Suspense, lazy, useEffect } from 'react'
+import { Suspense, lazy, useEffect, useRef } from 'react'
 const FlyEnvironment = lazy(() => import('./components/scene/FlyEnvironment'))
 import BrainBoard from './components/panel/BrainBoard'
 import { connectBackend } from './services/api'
-import { simRef, useSimStore, type CameraMode, type PlacementMode } from './store/useSimStore'
+import { backendRef, simRef, useSimStore, type CameraMode, type ControlMode, type PlacementMode, type SourceMode } from './store/useSimStore'
 import { createSim } from './sim/engine'
 
 const btn = 'shrink-0 border border-[#17211c] bg-white px-2 py-1.5 font-mono text-[10.5px] font-bold text-[#17211c] hover:bg-[#17211c] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0e7c9c] cursor-pointer'
@@ -18,7 +18,11 @@ export default function App() {
     togglePause, resetFly, setCamera, toggleLight, setPlacement,
   } = useSimStore.getState()
 
-  useEffect(() => connectBackend(
+  const source = useSimStore(s => s.source)
+  const controlMode = useSimStore(s => s.controlMode)
+  const clientRef = useRef<ReturnType<typeof connectBackend> | null>(null)
+  useEffect(() => {
+    const client = connectBackend(
     p => {
       // Backend (Option B) drives the fly; keep local sim pose in sync for rendering.
       simRef.sim.pos = p.fly.pos
@@ -32,9 +36,16 @@ export default function App() {
     },
     s => {
       useSimStore.getState().setConnection(s)
-      if (s !== 'connected' && simRef.sim.time === 0) simRef.sim = createSim(11)
+      if (s === 'mock' && simRef.sim.time === 0) simRef.sim = createSim(11)
     },
-  ), [])
+    h => useSimStore.getState().setHealth(h),
+    )
+    clientRef.current = client
+    backendRef.send = client.send
+    return () => { backendRef.send = null; client.close() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  useEffect(() => { clientRef.current?.setSource(source) }, [source])
 
   const cams: [CameraMode, string][] = [['chase', 'Follow Fly'], ['orbit', 'Free Orbit'], ['pov', 'Fly-Eye POV']]
   const placeBtn = (mode: PlacementMode, label: string) => (
@@ -64,6 +75,27 @@ export default function App() {
               {label}
             </button>
           ))}
+        </div>
+        <div className="absolute left-3 top-14 flex flex-col gap-1">
+          <div className="flex border border-[#17211c] bg-white" role="group" aria-label="Source">
+            {([['auto', 'Auto'], ['live', 'Live backend'], ['mock', 'Browser fallback']] as [SourceMode, string][]).map(([m, label]) => (
+              <button key={m} aria-pressed={source === m}
+                onClick={() => useSimStore.getState().setSource(m)}
+                className={`cursor-pointer px-2 py-1 font-mono text-[10.5px] font-bold ${source === m ? 'bg-[#17211c] text-white' : 'hover:bg-[#e9ede8]'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex border border-[#17211c] bg-white" role="group" aria-label="Control mode">
+            {([['connectome_rate', 'Connectome (Rate)'], ['connectome_spiking', 'Connectome (Spiking)'],
+               ['evolved_mlp', 'Evolved MLP'], ['reflex_baseline', 'Reflex Baseline']] as [ControlMode, string][]).map(([m, label]) => (
+              <button key={m} aria-pressed={controlMode === m}
+                onClick={() => useSimStore.getState().setControlMode(m)}
+                className={`cursor-pointer px-2 py-1 font-mono text-[10.5px] font-bold ${controlMode === m ? 'bg-[#0e7c9c] text-white' : 'hover:bg-[#e9ede8]'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="absolute bottom-3 left-1/2 flex max-w-[98%] -translate-x-1/2 flex-nowrap justify-start gap-1 overflow-x-auto pb-0.5">
           {placeBtn('food', '＋ Food')}

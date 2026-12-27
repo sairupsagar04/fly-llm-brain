@@ -190,3 +190,36 @@ describe('camera clearance & spawn push-out (video critique fixes)', () => {
     expect(Math.hypot(onTop[0], onTop[2])).toBeCloseTo(2.6)
   })
 })
+
+describe('control modes (separated, no silent reflex override)', () => {
+  it('evolved_mlp: looming threat does NOT trigger reflex escape state', () => {
+    const st = createSim(11, [0, 1.8, 0]); st.heading = 0
+    stepSim(st, env({ threat: [0, 1.8, -1.6] }), seedGenome(7), 1 / 60, 'evolved_mlp')
+    expect(st.state).not.toBe('EVADING')
+    expect(st.motor.escape).toBe(0)
+  })
+  it('reflex_baseline: threat escapes with a zero genome (policy ignored)', () => {
+    const st = createSim(11, [0, 1.8, 0]); st.heading = 0
+    const zero = new Float32Array(GENOME_LEN)
+    stepSim(st, env({ threat: [0, 1.8, -1.6] }), zero, 1 / 60, 'reflex_baseline')
+    expect(st.state).toBe('EVADING')
+    expect(st.motor.escape).toBeGreaterThan(0.3)
+  })
+  it('normalizePayload carries pathways, llm status, world', () => {
+    const p = normalizePayload({
+      tick: 7,
+      fly: { pos: [0, 1, 0], vel: [0, 0, 0], rot: [0, 0, 0], wing_speed: 1 },
+      sensory: { looming: 0.5 }, motor: { thrust: 0.5 }, state: 'EVADING',
+      llm: { status: 'offline', prompt_summary: '', latency_ms: 0 },
+      pathways: { nodes: [{ id: 'S_looming_0', role: 'sensory', label: 'looming', activation: 0.9 }],
+                  edges: [{ pre: 'S_looming_0', post: 'M_escape_jump_0', weight: 0.2, sign: 1, transmitter: 'acetylcholine', contribution: 0.18 }],
+                  top_motor_chain: ['S_looming_0', 'M_escape_jump_0'], caveat: 'x', source: 'connectome_top_pathways' },
+      world: { obstacles: [], foods: [{ id: 1, pos: [1, 0.3, 2] }], threat: null, light_on: true },
+      mode: 'connectome_rate',
+    })
+    expect(p!.llm.status).toBe('offline')
+    expect(p!.pathways!.edges[0].sign).toBe(1)
+    expect(p!.world!.foods).toHaveLength(1)
+    expect(p!.mode).toBe('connectome_rate')
+  })
+})

@@ -1,593 +1,701 @@
 {
- "_warning": "SYNTHETIC SAMPLE - NOT FlyWire data",
+ "_warning": "SYNTHETIC SAMPLE - NOT FlyWire data. Hand-designed toy circuit with bilateral channels and E/I competition; see tools/generate_synthetic.py.",
  "neurons": [
   {
-   "id": "S_vision_0",
-   "name": "vision sensory 0",
+   "id": "S_vision_left_0",
+   "name": "vision_left sensory 0",
    "role": "sensory",
-   "modality": "vision"
+   "modality": "vision_left",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_vision_1",
-   "name": "vision sensory 1",
+   "id": "S_vision_left_1",
+   "name": "vision_left sensory 1",
    "role": "sensory",
-   "modality": "vision"
+   "modality": "vision_left",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_vision_2",
-   "name": "vision sensory 2",
+   "id": "S_vision_left_2",
+   "name": "vision_left sensory 2",
    "role": "sensory",
-   "modality": "vision"
+   "modality": "vision_left",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_vision_3",
-   "name": "vision sensory 3",
+   "id": "S_vision_center_0",
+   "name": "vision_center sensory 0",
    "role": "sensory",
-   "modality": "vision"
+   "modality": "vision_center",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_olfaction_0",
-   "name": "olfaction sensory 0",
+   "id": "S_vision_center_1",
+   "name": "vision_center sensory 1",
    "role": "sensory",
-   "modality": "olfaction"
+   "modality": "vision_center",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_olfaction_1",
-   "name": "olfaction sensory 1",
+   "id": "S_vision_center_2",
+   "name": "vision_center sensory 2",
    "role": "sensory",
-   "modality": "olfaction"
+   "modality": "vision_center",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_olfaction_2",
-   "name": "olfaction sensory 2",
+   "id": "S_vision_right_0",
+   "name": "vision_right sensory 0",
    "role": "sensory",
-   "modality": "olfaction"
+   "modality": "vision_right",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_olfaction_3",
-   "name": "olfaction sensory 3",
+   "id": "S_vision_right_1",
+   "name": "vision_right sensory 1",
    "role": "sensory",
-   "modality": "olfaction"
+   "modality": "vision_right",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_mechanosensory_0",
-   "name": "mechanosensory sensory 0",
+   "id": "S_vision_right_2",
+   "name": "vision_right sensory 2",
    "role": "sensory",
-   "modality": "mechanosensory"
+   "modality": "vision_right",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_mechanosensory_1",
-   "name": "mechanosensory sensory 1",
+   "id": "S_looming_0",
+   "name": "looming sensory 0",
    "role": "sensory",
-   "modality": "mechanosensory"
+   "modality": "looming",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_mechanosensory_2",
-   "name": "mechanosensory sensory 2",
+   "id": "S_looming_1",
+   "name": "looming sensory 1",
    "role": "sensory",
-   "modality": "mechanosensory"
+   "modality": "looming",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_mechanosensory_3",
-   "name": "mechanosensory sensory 3",
+   "id": "S_looming_2",
+   "name": "looming sensory 2",
    "role": "sensory",
-   "modality": "mechanosensory"
+   "modality": "looming",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_left_0",
+   "name": "odor_left sensory 0",
+   "role": "sensory",
+   "modality": "odor_left",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_left_1",
+   "name": "odor_left sensory 1",
+   "role": "sensory",
+   "modality": "odor_left",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_left_2",
+   "name": "odor_left sensory 2",
+   "role": "sensory",
+   "modality": "odor_left",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_right_0",
+   "name": "odor_right sensory 0",
+   "role": "sensory",
+   "modality": "odor_right",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_right_1",
+   "name": "odor_right sensory 1",
+   "role": "sensory",
+   "modality": "odor_right",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "S_odor_right_2",
+   "name": "odor_right sensory 2",
+   "role": "sensory",
+   "modality": "odor_right",
+   "neurotransmitter": "acetylcholine"
   },
   {
    "id": "S_gustatory_0",
    "name": "gustatory sensory 0",
    "role": "sensory",
-   "modality": "gustatory"
+   "modality": "gustatory",
+   "neurotransmitter": "acetylcholine"
   },
   {
    "id": "S_gustatory_1",
    "name": "gustatory sensory 1",
    "role": "sensory",
-   "modality": "gustatory"
+   "modality": "gustatory",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_gustatory_2",
-   "name": "gustatory sensory 2",
+   "id": "S_mechanosensory_0",
+   "name": "mechanosensory sensory 0",
    "role": "sensory",
-   "modality": "gustatory"
+   "modality": "mechanosensory",
+   "neurotransmitter": "acetylcholine"
   },
   {
-   "id": "S_gustatory_3",
-   "name": "gustatory sensory 3",
+   "id": "S_mechanosensory_1",
+   "name": "mechanosensory sensory 1",
    "role": "sensory",
-   "modality": "gustatory"
+   "modality": "mechanosensory",
+   "neurotransmitter": "acetylcholine"
   },
   {
    "id": "S_thermosensory_0",
    "name": "thermosensory sensory 0",
    "role": "sensory",
-   "modality": "thermosensory"
-  },
-  {
-   "id": "S_thermosensory_1",
-   "name": "thermosensory sensory 1",
-   "role": "sensory",
-   "modality": "thermosensory"
-  },
-  {
-   "id": "S_thermosensory_2",
-   "name": "thermosensory sensory 2",
-   "role": "sensory",
-   "modality": "thermosensory"
-  },
-  {
-   "id": "S_thermosensory_3",
-   "name": "thermosensory sensory 3",
-   "role": "sensory",
-   "modality": "thermosensory"
+   "modality": "thermosensory",
+   "neurotransmitter": "acetylcholine"
   },
   {
    "id": "S_hygrosensory_0",
    "name": "hygrosensory sensory 0",
    "role": "sensory",
-   "modality": "hygrosensory"
-  },
-  {
-   "id": "S_hygrosensory_1",
-   "name": "hygrosensory sensory 1",
-   "role": "sensory",
-   "modality": "hygrosensory"
-  },
-  {
-   "id": "S_hygrosensory_2",
-   "name": "hygrosensory sensory 2",
-   "role": "sensory",
-   "modality": "hygrosensory"
-  },
-  {
-   "id": "S_hygrosensory_3",
-   "name": "hygrosensory sensory 3",
-   "role": "sensory",
-   "modality": "hygrosensory"
-  },
-  {
-   "id": "I_vision_0",
-   "name": "vision interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_1",
-   "name": "vision interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_2",
-   "name": "vision interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_3",
-   "name": "vision interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_4",
-   "name": "vision interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_5",
-   "name": "vision interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_6",
-   "name": "vision interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_7",
-   "name": "vision interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_8",
-   "name": "vision interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_vision_9",
-   "name": "vision interneuron 9",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_0",
-   "name": "olfaction interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_1",
-   "name": "olfaction interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_2",
-   "name": "olfaction interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_3",
-   "name": "olfaction interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_4",
-   "name": "olfaction interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_5",
-   "name": "olfaction interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_6",
-   "name": "olfaction interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_7",
-   "name": "olfaction interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_8",
-   "name": "olfaction interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_olfaction_9",
-   "name": "olfaction interneuron 9",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_0",
-   "name": "mechanosensory interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_1",
-   "name": "mechanosensory interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_2",
-   "name": "mechanosensory interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_3",
-   "name": "mechanosensory interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_4",
-   "name": "mechanosensory interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_5",
-   "name": "mechanosensory interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_6",
-   "name": "mechanosensory interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_7",
-   "name": "mechanosensory interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_8",
-   "name": "mechanosensory interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_mechanosensory_9",
-   "name": "mechanosensory interneuron 9",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_0",
-   "name": "gustatory interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_1",
-   "name": "gustatory interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_2",
-   "name": "gustatory interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_3",
-   "name": "gustatory interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_4",
-   "name": "gustatory interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_5",
-   "name": "gustatory interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_6",
-   "name": "gustatory interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_7",
-   "name": "gustatory interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_8",
-   "name": "gustatory interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_gustatory_9",
-   "name": "gustatory interneuron 9",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_0",
-   "name": "thermosensory interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_1",
-   "name": "thermosensory interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_2",
-   "name": "thermosensory interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_3",
-   "name": "thermosensory interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_4",
-   "name": "thermosensory interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_5",
-   "name": "thermosensory interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_6",
-   "name": "thermosensory interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_7",
-   "name": "thermosensory interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_8",
-   "name": "thermosensory interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_thermosensory_9",
-   "name": "thermosensory interneuron 9",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_0",
-   "name": "hygrosensory interneuron 0",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_1",
-   "name": "hygrosensory interneuron 1",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_2",
-   "name": "hygrosensory interneuron 2",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_3",
-   "name": "hygrosensory interneuron 3",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_4",
-   "name": "hygrosensory interneuron 4",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_5",
-   "name": "hygrosensory interneuron 5",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_6",
-   "name": "hygrosensory interneuron 6",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_7",
-   "name": "hygrosensory interneuron 7",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_8",
-   "name": "hygrosensory interneuron 8",
-   "role": "interneuron"
-  },
-  {
-   "id": "I_hygrosensory_9",
-   "name": "hygrosensory interneuron 9",
-   "role": "interneuron"
+   "modality": "hygrosensory",
+   "neurotransmitter": "acetylcholine"
   },
   {
    "id": "M_walk_0",
    "name": "walk motor 0",
    "role": "motor",
-   "action": "walk"
+   "action": "walk",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_walk_1",
    "name": "walk motor 1",
    "role": "motor",
-   "action": "walk"
+   "action": "walk",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_walk_2",
    "name": "walk motor 2",
    "role": "motor",
-   "action": "walk"
+   "action": "walk",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_left_0",
    "name": "turn_left motor 0",
    "role": "motor",
-   "action": "turn_left"
+   "action": "turn_left",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_left_1",
    "name": "turn_left motor 1",
    "role": "motor",
-   "action": "turn_left"
+   "action": "turn_left",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_left_2",
    "name": "turn_left motor 2",
    "role": "motor",
-   "action": "turn_left"
+   "action": "turn_left",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_right_0",
    "name": "turn_right motor 0",
    "role": "motor",
-   "action": "turn_right"
+   "action": "turn_right",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_right_1",
    "name": "turn_right motor 1",
    "role": "motor",
-   "action": "turn_right"
+   "action": "turn_right",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_turn_right_2",
    "name": "turn_right motor 2",
    "role": "motor",
-   "action": "turn_right"
+   "action": "turn_right",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_groom_0",
    "name": "groom motor 0",
    "role": "motor",
-   "action": "groom"
+   "action": "groom",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_groom_1",
    "name": "groom motor 1",
    "role": "motor",
-   "action": "groom"
+   "action": "groom",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_groom_2",
    "name": "groom motor 2",
    "role": "motor",
-   "action": "groom"
+   "action": "groom",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_proboscis_extend_0",
    "name": "proboscis_extend motor 0",
    "role": "motor",
-   "action": "proboscis_extend"
+   "action": "proboscis_extend",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_proboscis_extend_1",
    "name": "proboscis_extend motor 1",
    "role": "motor",
-   "action": "proboscis_extend"
+   "action": "proboscis_extend",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_proboscis_extend_2",
    "name": "proboscis_extend motor 2",
    "role": "motor",
-   "action": "proboscis_extend"
+   "action": "proboscis_extend",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_escape_jump_0",
    "name": "escape_jump motor 0",
    "role": "motor",
-   "action": "escape_jump"
+   "action": "escape_jump",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_escape_jump_1",
    "name": "escape_jump motor 1",
    "role": "motor",
-   "action": "escape_jump"
+   "action": "escape_jump",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_escape_jump_2",
    "name": "escape_jump motor 2",
    "role": "motor",
-   "action": "escape_jump"
+   "action": "escape_jump",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_flight_0",
    "name": "flight motor 0",
    "role": "motor",
-   "action": "flight"
+   "action": "flight",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_flight_1",
    "name": "flight motor 1",
    "role": "motor",
-   "action": "flight"
+   "action": "flight",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_flight_2",
    "name": "flight motor 2",
    "role": "motor",
-   "action": "flight"
+   "action": "flight",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_stop_0",
    "name": "stop motor 0",
    "role": "motor",
-   "action": "stop"
+   "action": "stop",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_stop_1",
    "name": "stop motor 1",
    "role": "motor",
-   "action": "stop"
+   "action": "stop",
+   "neurotransmitter": "glutamate"
   },
   {
    "id": "M_stop_2",
    "name": "stop motor 2",
    "role": "motor",
-   "action": "stop"
+   "action": "stop",
+   "neurotransmitter": "glutamate"
+  },
+  {
+   "id": "I_vision_left_exc_0",
+   "name": "vision_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_left_exc_1",
+   "name": "vision_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_left_exc_2",
+   "name": "vision_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_left_exc_3",
+   "name": "vision_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_left_inh_4",
+   "name": "vision_left inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_vision_left_inh_5",
+   "name": "vision_left inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_vision_right_exc_6",
+   "name": "vision_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_right_exc_7",
+   "name": "vision_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_right_exc_8",
+   "name": "vision_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_right_exc_9",
+   "name": "vision_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_right_inh_10",
+   "name": "vision_right inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_vision_right_inh_11",
+   "name": "vision_right inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_vision_center_exc_12",
+   "name": "vision_center exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_center_exc_13",
+   "name": "vision_center exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_center_exc_14",
+   "name": "vision_center exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_vision_center_inh_15",
+   "name": "vision_center inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_looming_exc_16",
+   "name": "looming exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_looming_exc_17",
+   "name": "looming exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_looming_exc_18",
+   "name": "looming exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_looming_exc_19",
+   "name": "looming exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_looming_exc_20",
+   "name": "looming exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_looming_inh_21",
+   "name": "looming inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_looming_inh_22",
+   "name": "looming inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_odor_left_exc_23",
+   "name": "odor_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_left_exc_24",
+   "name": "odor_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_left_exc_25",
+   "name": "odor_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_left_exc_26",
+   "name": "odor_left exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_left_inh_27",
+   "name": "odor_left inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_odor_left_inh_28",
+   "name": "odor_left inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_odor_right_exc_29",
+   "name": "odor_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_right_exc_30",
+   "name": "odor_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_right_exc_31",
+   "name": "odor_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_right_exc_32",
+   "name": "odor_right exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_odor_right_inh_33",
+   "name": "odor_right inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_odor_right_inh_34",
+   "name": "odor_right inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_gustatory_exc_35",
+   "name": "gustatory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_gustatory_exc_36",
+   "name": "gustatory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_gustatory_exc_37",
+   "name": "gustatory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_gustatory_inh_38",
+   "name": "gustatory inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_mechanosensory_exc_39",
+   "name": "mechanosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_mechanosensory_exc_40",
+   "name": "mechanosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_mechanosensory_exc_41",
+   "name": "mechanosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_mechanosensory_inh_42",
+   "name": "mechanosensory inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_thermosensory_exc_43",
+   "name": "thermosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_thermosensory_exc_44",
+   "name": "thermosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_thermosensory_inh_45",
+   "name": "thermosensory inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_hygrosensory_exc_46",
+   "name": "hygrosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_hygrosensory_exc_47",
+   "name": "hygrosensory exc interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_hygrosensory_inh_48",
+   "name": "hygrosensory inh interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_relay_0",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_1",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_2",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_relay_3",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_4",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_5",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_relay_6",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_7",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_8",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "gaba"
+  },
+  {
+   "id": "I_relay_9",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
+  },
+  {
+   "id": "I_relay_10",
+   "name": "relay interneuron",
+   "role": "interneuron",
+   "neurotransmitter": "acetylcholine"
   }
  ]
 }

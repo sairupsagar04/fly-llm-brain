@@ -6,6 +6,7 @@ in the middle are deterministic code the LLM cannot override.
 from __future__ import annotations
 from dataclasses import dataclass, asdict, field
 from .connectome import Connectome, simulate, sensory_from_modalities
+from .decoder import decode_motor
 from .spiking import simulate_spiking
 from .ollama_client import OllamaClient
 from .translator import ReadoutTranslator, ScenarioTranslator
@@ -21,6 +22,7 @@ class RunResult:
     schema_errors: list = field(default_factory=list)
     schema_valid: bool = True
     diagnostics: dict = field(default_factory=dict)
+    commands: dict = field(default_factory=dict)
     def to_dict(self): return asdict(self)
 
 def run_scenario(conn: Connectome, scenario: str, steps=None,
@@ -56,5 +58,5 @@ def run_scenario(conn: Connectome, scenario: str, steps=None,
                        text, iprov, used_steps, conn.n, conn.edges, mode,
                        list(conn.load_report.get("warnings", [])),
                        dict(reading.confidences), list(reading.errors),
-                       reading.valid, diagnostics)
+                       reading.valid, diagnostics, decode_motor(motor))
     return (result, sim) if return_sim else result

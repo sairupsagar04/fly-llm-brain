@@ -1,0 +1,5 @@
+# Server bridge only; core flybrain stays stdlib-only.
+fastapi>=0.110
+uvicorn[standard]>=0.29
+# Optional vectorised sim (flybrain.fast):
+# scipy>=1.11

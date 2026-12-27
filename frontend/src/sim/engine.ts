@@ -1,10 +1,12 @@
 /**
  * Fly-LLM-Brain simulation core — pure, headless-testable.
  *
- * Honest scope: this is a reflex + neuroevolutionary-policy hybrid running on
- * a synthetic outdoor world. It is NOT the Python connectome, NOT a trained
- * biological model, and the "LLM feed" in Mock Mode is a labelled template
- * translator. The MLP policy is genuinely evolved in-browser (population
+ * Honest scope: browser fallback only. This reflex + neuroevolutionary
+ * hybrid runs on a synthetic outdoor world when the Python connectome
+ * backend is unreachable or the user picks Browser fallback. It is NOT
+ * the connectome, NOT a trained biological model, and there is no LLM
+ * feed here — the panel shows "LLM offline". The MLP policy is genuinely
+ * evolved in-browser (population
  * evaluated in headless rollouts of this same step function); fixed reflex
  * pathways (looming escape, obstacle bank, landing) override it, mirroring
  * how descending-neuron reflexes dominate in the real animal.
@@ -229,12 +231,22 @@ function nearestFood(pos: Vec3, foods: Food[]): { food: Food; d: number } | null
  *   +1.0/s max for closing on food, +10 landing, −5 collision,
  *   −0.1 per second of low net progress (circling).
  */
-export function stepSim(st: SimState, env: Env, genome: Genome, dt: number): void {
+export type ControlMode = 'connectome_rate' | 'connectome_spiking' | 'evolved_mlp' | 'reflex_baseline'
+/** Browser-local steering modes. Connectome modes are server-side only;
+ *  stepSim implements evolved_mlp (policy only, NO reflex overrides),
+ *  reflex_baseline (hand rules only, policy ignored) and the legacy
+ *  hybrid (default, used by training rollouts). */
+export type LocalControlMode = 'hybrid' | 'evolved_mlp' | 'reflex_baseline'
+
+export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
+                        mode: LocalControlMode = 'hybrid'): void {
   st.time += dt
   st.collisionCooldown = Math.max(0, st.collisionCooldown - dt)
   const s = sense(st.pos, st.heading, env)
   st.sensory = s
-  const pol = policyForward(genome, s)
+  const pol = mode === 'reflex_baseline'
+    ? { turn: 0, pitch: 0, thrust: 0.45, escapeBias: 0 }
+    : policyForward(genome, s)
   const nf = nearestFood(st.pos, env.foods)
   const groundY = terrainHeight(st.pos[0], st.pos[2])
 
@@ -279,21 +291,21 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number): voi
   let state: FlightState = 'CRUISING'
   const proxMax = Math.max(s.vision_left, s.vision_center, s.vision_right)
 
-  if (env.threat && s.looming > 0.32) {
+  if (mode !== 'evolved_mlp' && env.threat && s.looming > 0.32) {
     state = 'EVADING'
     escape = clamp(s.looming * 1.35 + pol.escapeBias * 0.2)
     const away = headingTo(env.threat, st.pos)
     turn += angleDiff(away, st.heading) * 4.5
     speed = 3.4 + escape * 2.2
     vy = 1.6
-  } else if (proxMax > 0.52) {
+  } else if (mode !== 'evolved_mlp' && proxMax > 0.52) {
     state = 'AVOIDING'
     // bank away from the closest side; climb over low obstacles
     const sideBias = s.vision_left - s.vision_right
     turn += sideBias * 5.2 + (Math.abs(sideBias) < 0.08 ? (st.rng() < 0.5 ? -2.6 : 2.6) : 0)
     vy = 1.35
     speed = Math.max(1.4, speed)
-  } else if (nf && s.odor > 0.12) {
+  } else if (mode !== 'evolved_mlp' && nf && s.odor > 0.12) {
     state = 'FORAGING'
     // Odor casting: zigzag crosswind, amplitude shrinks as odor strengthens,
     // steering up-gradient (bilateral difference + direction to source).
@@ -320,20 +332,27 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number): voi
     }
   } else {
     // CRUISING: saccades (sharp brief turns) + hover/dart speed oscillation
-    if (st.time >= st.saccadeAt) {
+    if (mode !== 'evolved_mlp' && st.time >= st.saccadeAt) {
       st.saccadeTurn = (st.rng() - 0.5) * 5.5
       st.saccadeAt = st.time + 0.9 + st.rng() * 1.8
     }
     st.saccadeTurn *= Math.exp(-6 * dt)
-    turn += st.saccadeTurn + Math.sin(st.time * 0.4) * 0.15
+    if (mode !== 'evolved_mlp') turn += st.saccadeTurn + Math.sin(st.time * 0.4) * 0.15
     speed *= 0.82 + 0.3 * Math.sin(st.time * 1.3)
     const cruiseY = groundY + 1.7 + Math.sin(st.time * 0.7) * 0.35
     vy += clamp((cruiseY - st.pos[1]) * 1.1, -0.9, 0.9)
-    if (nf && s.odor > 0.05) { // weak odor: bias upwind toward plume
+    if (mode !== 'evolved_mlp' && nf && s.odor > 0.05) { // weak odor bias
       turn += angleDiff(headingTo(st.pos, nf.food.pos), st.heading) * 0.7
     }
   }
 
+  if (mode === 'evolved_mlp' && nf && nf.d < 0.5 && st.pos[1] - nf.food.pos[1] < 0.45) {
+    st.landed = true; st.landedCount += 1; st.reward += 10
+    st.pos = [nf.food.pos[0], nf.food.pos[1] + 0.22, nf.food.pos[2]]
+    st.feedUntil = st.time + 3; st.takeoffAt = st.time + 3
+    st.state = 'LANDED'; st.lastEvent = 'Landed on food (+10) — MLP only'
+    return
+  }
   // soft world bound: steer home, no walls
   const r = Math.hypot(st.pos[0], st.pos[2])
   if (r > WORLD_RADIUS - 4) {

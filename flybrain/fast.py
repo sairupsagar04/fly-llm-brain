@@ -1,0 +1,56 @@
+"""Optional scipy.sparse vectorised rate simulation.
+
+Same update rule as connectome.simulate:
+  a' = decay*a + (1-decay)*tanh(gain*(input + E/I-weighted W a))
+but W is a CSR matvec, so a 500-2,000 neuron FlyWire subcircuit (or the
+full graph) runs in sub-millisecond steps instead of the pure-Python
+O(steps x edges) loop. scipy/numpy are optional: import errors raise a
+clear message and the stdlib path remains the default.
+"""
+from __future__ import annotations
+import math
+from .connectome import Connectome, SimResult
+
+
+def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
+                  gain=1.6, excitatory_gain=1.0, inhibitory_gain=1.0) -> SimResult:
+    try:
+        import numpy as np
+        from scipy import sparse
+    except ImportError as exc:
+        raise RuntimeError(
+            "simulate_fast needs numpy+scipy (pip install scipy); "
+            "use connectome.simulate for the stdlib path") from exc
+    if steps < 1:
+        raise ValueError("steps>=1")
+    if not 0.0 <= decay < 1.0:
+        raise ValueError("decay must be in [0,1)")
+    weights = np.asarray(conn.weights, dtype=float)
+    weights = np.where(weights >= 0, weights * excitatory_gain,
+                       weights * inhibitory_gain)
+    W = sparse.csr_matrix(
+        (weights, np.asarray(conn.indices), np.asarray(conn.indptr)),
+        shape=(conn.n, conn.n))
+    inp = np.zeros(conn.n)
+    for nid, v in sensory.items():
+        if nid not in conn.index:
+            raise KeyError(f"unknown sensory neuron {nid}")
+        inp[conn.index[nid]] = max(0.0, min(1.0, float(v)))
+    a = np.zeros(conn.n)
+    hist, sat = [], []
+    for _ in range(steps):
+        a = decay * a + (1 - decay) * np.tanh(gain * (inp + W @ a))
+        hist.append(a.tolist())
+        sat.append(float(np.mean(np.abs(a) > 0.95)) if conn.n else 0.0)
+    diagnostics = {
+        "max_abs_activation": float(np.max(np.abs(a))) if conn.n else 0.0,
+        "mean_abs_activation": float(np.mean(np.abs(a))) if conn.n else 0.0,
+        "saturated_fraction_final": sat[-1] if sat else 0.0,
+        "saturated_fraction_history": sat,
+        "bounded": bool(np.all(np.abs(a) <= 1.0)),
+        "engine": "scipy_csr",
+    }
+    params = {"steps": steps, "decay": decay, "gain": gain,
+              "excitatory_gain": excitatory_gain,
+              "inhibitory_gain": inhibitory_gain}
+    return SimResult(hist, a.tolist(), params=params, diagnostics=diagnostics)

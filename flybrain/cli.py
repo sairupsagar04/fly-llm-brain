@@ -22,6 +22,9 @@ def main(argv=None):
     p.add_argument("--source-label", default="SYNTHETIC SAMPLE (not FlyWire)")
     p.add_argument("--steps", type=int, default=None,
                    help="default 12 (rate) / 60 (spiking)")
+    p.add_argument("--normalize", choices=["post", "sqrt", "none"], default=None,
+                   help="weight normalisation: post (default, row-sum), sqrt, "
+                        "or none (raw synapse counts; preserves E/I balance)")
     p.add_argument("--mode", choices=["rate", "spiking"], default="rate",
                    help="rate = leaky tanh (default); spiking = LIF option")
     p.add_argument("--model", default="qwen2.5-coder:3b")
@@ -66,7 +69,8 @@ def main(argv=None):
             "decay": args.decay, "gain": args.gain,
             "excitatory_gain": args.excitatory_gain,
             "inhibitory_gain": args.inhibitory_gain,
-            "seed": args.seed, "cache_dir": args.cache_dir})
+            "seed": args.seed, "cache_dir": args.cache_dir,
+            "normalize": args.normalize})
     except (ValueError, FileNotFoundError) as exc:
         print(f"Config failed: {exc}", file=sys.stderr); return 2
     args.model, args.ollama_host = cfg["model"], cfg["ollama_host"]
@@ -83,12 +87,14 @@ def main(argv=None):
             conn, cache_info = load_connectome_cached(
                 args.connections, args.neurons, cfg["cache_dir"],
                 source_label=args.source_label, strict=args.strict,
+                normalize=cfg["normalize"],
                 rebuild=args.rebuild_cache)
             print(f"Cache: {cache_info['cache']} ({cache_info.get('reason', cache_info['path'])})",
                   file=sys.stderr)
         else:
             conn = load_connectome(args.connections, args.neurons,
-                                   source_label=args.source_label, strict=args.strict)
+                                   source_label=args.source_label, strict=args.strict,
+                                   normalize=cfg["normalize"])
     except (ValueError, FileNotFoundError) as exc:
         print(f"Data load failed: {exc}", file=sys.stderr)
         return 2
@@ -173,6 +179,9 @@ def main(argv=None):
     print("Motor readout:")
     for k, v in result.motor.items():
         print(f"  {k:18s} {v:.3f} {'#' * int(max(0.0, v) * 30)}")
+    d = result.commands
+    print(f"Decoder: turn={d['turn']:+.3f} thrust={d['thrust_signed']:+.3f} "
+          f"escape={d['escape']:.3f} climb={d['climb']:+.3f}")
     print(f"\nInterpretation ({result.interpretation_provenance}):\n{result.interpretation}")
     return 0
 

@@ -12,7 +12,8 @@ DEFAULTS = {"model": "qwen2.5-coder:3b",
             "ollama_host": "http://localhost:11434",
             "steps": None, "mode": "rate", "decay": 0.35, "gain": 1.6,
             "excitatory_gain": 1.0, "inhibitory_gain": 1.0,
-            "seed": 0, "cache_dir": None, "source_label": None}
+            "seed": 0, "cache_dir": None, "source_label": None,
+            "normalize": "post"}
 
 
 def load_config(path=None, overrides=None) -> dict:
@@ -30,6 +31,8 @@ def load_config(path=None, overrides=None) -> dict:
         if unknown:
             raise ValueError(f"unknown config overrides: {sorted(unknown)}")
         cfg.update({k: v for k, v in overrides.items() if v is not None})
+    if cfg["normalize"] not in ("post", "sqrt", "none"):
+        raise ValueError("normalize must be post|sqrt|none")
     if cfg["mode"] not in ("rate", "spiking"):
         raise ValueError("mode must be rate|spiking")
     if not 0.0 <= float(cfg["decay"]) < 1.0:

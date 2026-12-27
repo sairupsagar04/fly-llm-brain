@@ -1,5 +1,6 @@
 import ConnectomeMiniGraph, { Bar } from './ConnectomeMiniGraph'
-import { useSimStore } from '../../store/useSimStore'
+import { useState } from 'react'
+import { backendRef, useSimStore } from '../../store/useSimStore'
 
 const badge: Record<string, string> = {
   CRUISING: 'bg-[#2e7d5b] text-white', AVOIDING: 'bg-[#e8a33d] text-black',
@@ -32,6 +33,13 @@ export default function BrainBoard() {
   const events = useSimStore(s => s.events), connection = useSimStore(s => s.connection)
   const sensory = useSimStore(s => s.sensory), training = useSimStore(s => s.training)
   const setTraining = useSimStore(s => s.setTraining)
+  const health = useSimStore(s => s.health)
+  const controlMode = useSimStore(s => s.controlMode)
+  const [scenario, setScenario] = useState('')
+  const live = connection === 'connected' || connection === 'connectome-only'
+  const connLabel = connection === 'connected' ? '● Connected (backend + LLM)'
+    : connection === 'connectome-only' ? '● Connectome-only (LLM offline)'
+    : connection === 'connecting' ? '○ Connecting…' : '○ Browser fallback'
   const speeds = [1, 5, 20] as const
   return (
     <div className="flex h-full flex-col overflow-y-auto bg-[#f7f8f5] text-[#17211c]">
@@ -44,12 +52,18 @@ export default function BrainBoard() {
           <span className={`px-2 py-1 font-mono text-[10px] font-bold ${badge[state]}`}>{state}</span>
         </div>
         <div className="mt-2 flex justify-between font-mono text-[11px]">
-          <span>{connection === 'connected' ? '● Connected' : '○ Mock Mode'}</span>
+          <span>{connLabel}</span>
           <span>tick {tick}</span>
         </div>
-        {connection !== 'connected' && (
+        <p className="mt-1 font-mono text-[10px] text-[#5a6a5f]">
+          mode <b>{controlMode}</b>
+          {health?.connectome && <> · {health.connectome.neurons} neurons / {health.connectome.edges} edges
+            · {health.connectome.source_label}</>}
+        </p>
+        {!live && (
           <p className="mt-1 font-mono text-[10px] font-bold text-[#b96a1e]">
-            MOCK FEED — no backend/Ollama call
+            BROWSER FALLBACK — connectome not steering; run
+            python3 -m flybrain.server
           </p>
         )}
       </header>
@@ -110,28 +124,57 @@ export default function BrainBoard() {
 
       <section className="border-b border-[#c9d2c6] px-3 py-2">
         <h2 className="mb-0.5 font-mono text-[11px] font-bold">
-          LLM REASONING {connection === 'connected' ? '(qwen2.5-coder:3b)' : '(mock translator)'}
+          LLM {llm.status === 'ok' ? `(${health?.ollama.model ?? 'ollama'})` : ''}
         </h2>
-        <p className="text-[12px] leading-snug">
-          <span className="font-mono text-[10px] text-[#5a6a5f]">PROMPT </span>{llm.prompt_summary}
-        </p>
-        <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10.5px]">
-          {Object.entries(llm.sensory_injection).map(([k, v]) => (
-            <span key={k} className="border border-[#c9d2c6] bg-white px-1.5 py-0.5">
-              {k.replace('vision_', 'vis_')} <b>{Number(v).toFixed(2)}</b>
-            </span>
-          ))}
-          <span className="border border-[#17211c] bg-[#17211c] px-1.5 py-0.5 text-white">
-            {llm.active_neurons.join(' · ')}
-          </span>
+        {llm.status === 'offline' ? (
+          <p className="border border-dashed border-[#b96a1e] bg-white px-2 py-1.5 font-mono text-[10.5px] font-bold text-[#7a4a1e]">
+            LLM offline — connectome running directly
+          </p>
+        ) : llm.status === 'pending' ? (
+          <p className="font-mono text-[11px]">LLM thinking (async, sim continues)…</p>
+        ) : llm.status === 'ok' ? (
+          <>
+            <p className="text-[12px] leading-snug">
+              <span className="font-mono text-[10px] text-[#5a6a5f]">PROMPT </span>{llm.prompt_summary}
+            </p>
+            <div className="mt-1.5 flex flex-wrap gap-1 font-mono text-[10.5px]">
+              {Object.entries(llm.sensory_injection).map(([k, v]) => (
+                <span key={k} className="border border-[#c9d2c6] bg-white px-1.5 py-0.5">
+                  {k} <b>{Number(v).toFixed(2)}</b>
+                </span>
+              ))}
+              {llm.active_neurons.length > 0 && (
+                <span className="border border-[#17211c] bg-[#17211c] px-1.5 py-0.5 text-white">
+                  {llm.active_neurons.join(' · ')}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 text-[12px] font-medium leading-snug">{llm.interpreted_intent}</p>
+            <p className="mt-1 font-mono text-[10px] text-[#5a6a5f]">
+              latency {llm.latency_ms}ms · {llm.provenance}
+            </p>
+          </>
+        ) : (
+          <p className="font-mono text-[11px] text-[#5a6a5f]">
+            LLM idle — event-driven only (scenario / Explain / major transition), never in the tick loop.
+          </p>
+        )}
+        <div className="mt-2 flex gap-1">
+          <input value={scenario} onChange={e => setScenario(e.target.value)}
+            placeholder="Scenario for LLM…"
+            aria-label="Scenario for LLM"
+            className="min-w-0 flex-1 border border-[#17211c] bg-white px-2 py-1 font-mono text-[11px]" />
+          <button disabled={!live}
+            onClick={() => backendRef.send?.({ type: 'run_scenario', scenario })}
+            className="shrink-0 cursor-pointer border border-[#17211c] bg-[#17211c] px-2 py-1 font-mono text-[11px] font-bold text-white disabled:opacity-40">
+            Run
+          </button>
+          <button disabled={!live}
+            onClick={() => backendRef.send?.({ type: 'explain' })}
+            className="shrink-0 cursor-pointer border border-[#17211c] bg-white px-2 py-1 font-mono text-[11px] font-bold disabled:opacity-40">
+            Explain state
+          </button>
         </div>
-        <p className="mt-1.5 text-[12px] font-medium leading-snug">{llm.interpreted_intent}</p>
-        <details className="mt-1">
-          <summary className="cursor-pointer font-mono text-[10px] text-[#5a6a5f]">raw JSON · latency {llm.latency_ms}ms</summary>
-          <pre className="mt-1 overflow-x-auto border border-[#17211c] bg-[#17211c] p-2 font-mono text-[10px] leading-relaxed text-[#cfe8d8]">
-            {JSON.stringify({ sensory_injection: llm.sensory_injection, active_neurons: llm.active_neurons, latency_ms: llm.latency_ms, reasoning: llm.reasoning }, null, 1)}
-          </pre>
-        </details>
       </section>
 
       <section className="px-3 py-2">

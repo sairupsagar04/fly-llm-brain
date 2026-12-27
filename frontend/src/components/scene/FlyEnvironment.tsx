@@ -5,9 +5,10 @@ import * as THREE from 'three'
 import FlyModel from './FlyModel'
 import { simRef, trainingRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
 import {
-  clearCameraPosition, createSim, evolveGeneration, mulberry32, stepSim, terrainHeight,
-  type Env, type Obstacle,
+  clearCameraPosition, createSim, mulberry32, stepSim, terrainHeight,
+  type Env, type LocalControlMode, type Obstacle,
 } from '../../sim/engine'
+import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
 
 const EPISODE_SECONDS = 26
 
@@ -15,7 +16,13 @@ function MockEngine() {
   const acc = useRef(0), tick = useRef(0)
   useFrame((_, rawDt) => {
     const s = useSimStore.getState()
-    if (s.paused || s.connection === 'connected') return
+    // Browser fallback runs only when backend is not driving. In
+    // connectome modes with no backend, fall back to reflex baseline
+    // and label it (BrainBoard shows mode + offline badge).
+    if (s.paused || s.connection === 'connected' || s.connection === 'connectome-only') return
+    const localMode: LocalControlMode =
+      s.controlMode === 'evolved_mlp' ? 'evolved_mlp'
+      : s.controlMode === 'reflex_baseline' ? 'reflex_baseline' : 'hybrid'
     const speedMul = trainingRef.enabled ? trainingRef.speed : 1
     // fixed-step substeps; speed-up multiplies simulated time, capped for frame budget
     let simDt = Math.min(rawDt, 0.05) * speedMul
@@ -39,24 +46,29 @@ function MockEngine() {
         obstacles: s.obstacles, foods: s.foods,
         threat: threatActive ? simRef.threatFrom : null, lightOn: s.lightOn,
       }
-      stepSim(st, env, simRef.genome, dt)
+      stepSim(st, env, simRef.genome, dt, localMode)
       simRef.episodeTime += dt
       trainingRef.reward = st.reward
 
-      // training: episode boundary → headless neuroevolution generation
-      if (trainingRef.enabled && (simRef.episodeTime >= EPISODE_SECONDS || (st.landed && st.time >= st.feedUntil - 2.9))) {
-        const result = evolveGeneration(simRef.population, { ...env, threat: null }, simRef.generationSeed++)
-        simRef.population = result.population
-        simRef.genome = result.best
-        trainingRef.generation += 1
-        trainingRef.episode += 1
-        trainingRef.bestFitness = result.bestFitness
-        trainingRef.meanFitness = result.meanFitness
-        trainingRef.successRate = result.successRate
-        trainingRef.history = [...trainingRef.history, result.bestFitness].slice(-40)
-        simRef.sim = createSim(500 + trainingRef.episode * 13, [(Math.random() - 0.5) * 8, 1.7, 5.5])
+      // training: episode boundary → neuroevolution in a Web Worker
+      // (never synchronous in useFrame). Fly keeps flying the current
+      // best genome while the generation evaluates off-thread.
+      if (trainingRef.enabled && !evolutionInFlight() &&
+          (simRef.episodeTime >= EPISODE_SECONDS || (st.landed && st.time >= st.feedUntil - 2.9))) {
         simRef.episodeTime = 0
-        trainingRef.reward = 0
+        void evolveAsync(simRef.population, env, simRef.generationSeed++)
+          .then(result => {
+            simRef.population = result.population
+            simRef.genome = result.best
+            trainingRef.generation += 1
+            trainingRef.episode += 1
+            trainingRef.bestFitness = result.bestFitness
+            trainingRef.meanFitness = result.meanFitness
+            trainingRef.successRate = result.successRate
+            trainingRef.history = [...trainingRef.history, result.bestFitness].slice(-40)
+            simRef.sim = createSim(500 + trainingRef.episode * 13, [(Math.random() - 0.5) * 8, 1.7, 5.5])
+            trainingRef.reward = 0
+          })
       }
     }
     acc.current += rawDt
@@ -76,23 +88,19 @@ function MockEngine() {
         fly: { pos: [...st.pos] as Vec3, vel: [...st.vel] as Vec3, rot: [st.pitch, st.heading, st.roll], wing_speed: st.wing_speed },
         sensory: sen, motor: st.motor, state: st.state,
         llm: {
+          // Honest offline: no fabricated reasoning, no fake neurons.
+          status: 'offline' as const,
           prompt_summary: prompt,
           sensory_injection: {
             vision_left: +sen.vision_left.toFixed(2), vision_center: +sen.vision_center.toFixed(2),
             vision_right: +sen.vision_right.toFixed(2), looming: +sen.looming.toFixed(2),
             odor_left: +sen.odor_left.toFixed(2), odor_right: +sen.odor_right.toFixed(2),
           },
-          interpreted_intent:
-            st.state === 'CRUISING' ? 'Sample meadow, hold cruise thrust.'
-            : st.state === 'FORAGING' ? 'Zigzag crosswind up the odor gradient.'
-            : st.state === 'LANDED' ? 'Feed, then take off.'
-            : `Bank away from ${side} stimulus.`,
-          active_neurons:
-            st.state === 'EVADING' ? ['LC4', 'GF', 'DNa02']
-            : st.state === 'FORAGING' || st.state === 'LANDED' ? ['ORN_L', 'ORN_R', 'MBON']
-            : ['LC4', 'LPLC2', 'DNa02'],
-          reasoning: 'Mock translator: rays + antennae → sensory weights → reflex/policy motor pathways. No Ollama call in Mock Mode.',
+          interpreted_intent: '',
+          active_neurons: [],
+          reasoning: '',
           latency_ms: 0,
+          provenance: 'none',
         },
         training: { ...trainingRef },
       }

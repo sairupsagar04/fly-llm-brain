@@ -7,7 +7,8 @@ sparse (CSR) synaptic adjacency matrix to motor output nodes; the LLM then
 interprets the motor readout. No training — pre-defined synaptic weights only.
 
 > **Honesty note:** the bundled `data/` is a **synthetic sample** (108 neurons,
-> edges, generated for this rebuild) — it is **not FlyWire data** and its
+> 753 edges, hand-designed toy circuit from `tools/generate_synthetic.py`
+> with bilateral channels + E/I competition) — it is **not FlyWire data** and its
 > readouts are not biological measurements. Swap in real FlyWire exports below.
 > If Ollama is unreachable, a keyword/template fallback runs and is labelled
 > `keyword_fallback_not_llm` / `template_fallback_not_llm` in every output.
@@ -28,9 +29,43 @@ python -m flybrain.cli --compare-models qwen2.5-coder:3b,llama3.2:3b
 python -m flybrain.cli --no-llm --preset food --run-log runs.jsonl --trace-csv trace.csv
 python -m unittest discover -s tests -v
 ```
-Stdlib only — no pip installs needed.
+Stdlib only for the core — no pip installs needed.
+
+## Live bridge (frontend <-> connectome)
+```bash
+pip install -r requirements-server.txt
+python3 -m flybrain.server            # FastAPI on http://localhost:8000
+python3 -m flybrain.server --no-llm   # connectome-only, LLM reported offline
+cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
+```
+- `GET /health` — connectome stats, sign counts, channel coverage, Ollama
+  availability, `llm_status: connected | connectome-only`.
+- `WS /ws` — bidirectional: server streams ticks at ~18 Hz (fly pose,
+  sensory, decoder motor, raw motor readout, real top-pathway edges);
+  browser sends `place_food / place_obstacle / spawn_threat / set_light /
+  run_scenario / explain / set_mode / pause / reset` mutations.
+- The connectome steers: bilateral channels
+  (`vision_left/center/right`, `looming`, `odor_left/right`) -> graph ->
+  `decoder.decode_motor` (`turn = turn_right - turn_left`,
+  `thrust = flight - stop`, `escape = escape_jump`) -> body.
+- LLM is async/event-driven only (scenario, Explain, major transition),
+  in a background task; the tick loop never waits on Ollama. Offline =
+  "LLM offline — connectome running directly", no fabricated reasoning.
+- Control modes in the UI: Connectome (Rate), Connectome (Spiking),
+  Evolved MLP (policy only, no reflexes), Reflex Baseline (rules only).
+  Source: Auto / Live backend / Browser fallback, with WS exponential
+  backoff reconnection. Neuroevolution runs in a Web Worker.
+- `--normalize post|sqrt|none` (CLI/config/server): `none` keeps raw
+  synapse counts and preserves E/I balance; `sqrt` compresses counts.
 
 ## Use real FlyWire data
+No FlyWire data is bundled (the v783 proofread connections file alone is
+852 MB). `tools/extract_flywire.py` extracts a 500-2,000 neuron
+sensorimotor subcircuit from a real export you download (Zenodo record
+10676866, CC BY-NC 4.0; cell types from FlyWire Codex), with argmax
+neurotransmitter predictions and a flagged cell-type role heuristic.
+`flybrain/fast.py` runs the same rate update via scipy CSR when scipy is
+installed. Manual route:
 1. Export/download a FlyWire (or hemibrain) edge list and neuron table.
 2. Save edges as `connections.csv` with columns `pre,post,weight`
    (aliases `source/target`, `pre_root_id/post_root_id`,
@@ -117,7 +152,9 @@ take off) / EVADING (looming burst, steep roll) / LANDED. Soft world bound,
 no walls.
 
 **Training (Option A, in-browser):** neuroevolutionary MLP policy
-(8 sensory → 10 hidden → 4 motor) blended under fixed reflexes. Train
+(8 sensory → 10 hidden → 4 motor). Control modes separate the hybrid
+from Evolved MLP (policy only) and Reflex Baseline (rules only);
+generations evaluate in a Web Worker, never in the render loop. Train
 toggle with 1x/5x/20x speed, episode/generation counters, reward and
 success-rate readouts, best-fitness-per-generation sparkline. Each episode
 boundary evaluates a population of 12 genomes in headless rollouts of the
@@ -133,9 +170,8 @@ publishes at 10 Hz — no setState in useFrame.
 cd frontend && npm install && npm run dev   # http://localhost:5173
 npm test && npm run build
 ```
-Backend contract (Option B): WebSocket `VITE_WS_URL` (default derived from
-`VITE_API_URL=http://localhost:8000` → `ws://localhost:8000/ws`) emitting
-per-tick JSON (tick/fly/sensory/motor/state/llm, optional training), so a
-Python PPO/connectome service can stream weights/telemetry to the same UI.
-Legacy indoor payloads are normalised (ESCAPING→EVADING etc.). No backend
-detected → labelled **Mock Mode** (simulated telemetry, no Ollama call).
+Backend contract: see "Live bridge" above — bidirectional WebSocket
+(`VITE_WS_URL`, default derived from `VITE_API_URL=http://localhost:8000`),
+mutations up, ticks + real pathways down, exponential-backoff reconnect,
+manual Auto/Live/Browser-fallback source switch. No backend detected →
+labelled browser fallback with LLM offline (no fabricated reasoning).
