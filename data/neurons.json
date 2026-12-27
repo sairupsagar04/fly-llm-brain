@@ -1,0 +1,593 @@
+{
+ "_warning": "SYNTHETIC SAMPLE - NOT FlyWire data",
+ "neurons": [
+  {
+   "id": "S_vision_0",
+   "name": "vision sensory 0",
+   "role": "sensory",
+   "modality": "vision"
+  },
+  {
+   "id": "S_vision_1",
+   "name": "vision sensory 1",
+   "role": "sensory",
+   "modality": "vision"
+  },
+  {
+   "id": "S_vision_2",
+   "name": "vision sensory 2",
+   "role": "sensory",
+   "modality": "vision"
+  },
+  {
+   "id": "S_vision_3",
+   "name": "vision sensory 3",
+   "role": "sensory",
+   "modality": "vision"
+  },
+  {
+   "id": "S_olfaction_0",
+   "name": "olfaction sensory 0",
+   "role": "sensory",
+   "modality": "olfaction"
+  },
+  {
+   "id": "S_olfaction_1",
+   "name": "olfaction sensory 1",
+   "role": "sensory",
+   "modality": "olfaction"
+  },
+  {
+   "id": "S_olfaction_2",
+   "name": "olfaction sensory 2",
+   "role": "sensory",
+   "modality": "olfaction"
+  },
+  {
+   "id": "S_olfaction_3",
+   "name": "olfaction sensory 3",
+   "role": "sensory",
+   "modality": "olfaction"
+  },
+  {
+   "id": "S_mechanosensory_0",
+   "name": "mechanosensory sensory 0",
+   "role": "sensory",
+   "modality": "mechanosensory"
+  },
+  {
+   "id": "S_mechanosensory_1",
+   "name": "mechanosensory sensory 1",
+   "role": "sensory",
+   "modality": "mechanosensory"
+  },
+  {
+   "id": "S_mechanosensory_2",
+   "name": "mechanosensory sensory 2",
+   "role": "sensory",
+   "modality": "mechanosensory"
+  },
+  {
+   "id": "S_mechanosensory_3",
+   "name": "mechanosensory sensory 3",
+   "role": "sensory",
+   "modality": "mechanosensory"
+  },
+  {
+   "id": "S_gustatory_0",
+   "name": "gustatory sensory 0",
+   "role": "sensory",
+   "modality": "gustatory"
+  },
+  {
+   "id": "S_gustatory_1",
+   "name": "gustatory sensory 1",
+   "role": "sensory",
+   "modality": "gustatory"
+  },
+  {
+   "id": "S_gustatory_2",
+   "name": "gustatory sensory 2",
+   "role": "sensory",
+   "modality": "gustatory"
+  },
+  {
+   "id": "S_gustatory_3",
+   "name": "gustatory sensory 3",
+   "role": "sensory",
+   "modality": "gustatory"
+  },
+  {
+   "id": "S_thermosensory_0",
+   "name": "thermosensory sensory 0",
+   "role": "sensory",
+   "modality": "thermosensory"
+  },
+  {
+   "id": "S_thermosensory_1",
+   "name": "thermosensory sensory 1",
+   "role": "sensory",
+   "modality": "thermosensory"
+  },
+  {
+   "id": "S_thermosensory_2",
+   "name": "thermosensory sensory 2",
+   "role": "sensory",
+   "modality": "thermosensory"
+  },
+  {
+   "id": "S_thermosensory_3",
+   "name": "thermosensory sensory 3",
+   "role": "sensory",
+   "modality": "thermosensory"
+  },
+  {
+   "id": "S_hygrosensory_0",
+   "name": "hygrosensory sensory 0",
+   "role": "sensory",
+   "modality": "hygrosensory"
+  },
+  {
+   "id": "S_hygrosensory_1",
+   "name": "hygrosensory sensory 1",
+   "role": "sensory",
+   "modality": "hygrosensory"
+  },
+  {
+   "id": "S_hygrosensory_2",
+   "name": "hygrosensory sensory 2",
+   "role": "sensory",
+   "modality": "hygrosensory"
+  },
+  {
+   "id": "S_hygrosensory_3",
+   "name": "hygrosensory sensory 3",
+   "role": "sensory",
+   "modality": "hygrosensory"
+  },
+  {
+   "id": "I_vision_0",
+   "name": "vision interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_1",
+   "name": "vision interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_2",
+   "name": "vision interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_3",
+   "name": "vision interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_4",
+   "name": "vision interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_5",
+   "name": "vision interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_6",
+   "name": "vision interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_7",
+   "name": "vision interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_8",
+   "name": "vision interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_vision_9",
+   "name": "vision interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_0",
+   "name": "olfaction interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_1",
+   "name": "olfaction interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_2",
+   "name": "olfaction interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_3",
+   "name": "olfaction interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_4",
+   "name": "olfaction interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_5",
+   "name": "olfaction interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_6",
+   "name": "olfaction interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_7",
+   "name": "olfaction interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_8",
+   "name": "olfaction interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_olfaction_9",
+   "name": "olfaction interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_0",
+   "name": "mechanosensory interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_1",
+   "name": "mechanosensory interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_2",
+   "name": "mechanosensory interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_3",
+   "name": "mechanosensory interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_4",
+   "name": "mechanosensory interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_5",
+   "name": "mechanosensory interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_6",
+   "name": "mechanosensory interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_7",
+   "name": "mechanosensory interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_8",
+   "name": "mechanosensory interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_mechanosensory_9",
+   "name": "mechanosensory interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_0",
+   "name": "gustatory interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_1",
+   "name": "gustatory interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_2",
+   "name": "gustatory interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_3",
+   "name": "gustatory interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_4",
+   "name": "gustatory interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_5",
+   "name": "gustatory interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_6",
+   "name": "gustatory interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_7",
+   "name": "gustatory interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_8",
+   "name": "gustatory interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_gustatory_9",
+   "name": "gustatory interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_0",
+   "name": "thermosensory interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_1",
+   "name": "thermosensory interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_2",
+   "name": "thermosensory interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_3",
+   "name": "thermosensory interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_4",
+   "name": "thermosensory interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_5",
+   "name": "thermosensory interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_6",
+   "name": "thermosensory interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_7",
+   "name": "thermosensory interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_8",
+   "name": "thermosensory interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_thermosensory_9",
+   "name": "thermosensory interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_0",
+   "name": "hygrosensory interneuron 0",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_1",
+   "name": "hygrosensory interneuron 1",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_2",
+   "name": "hygrosensory interneuron 2",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_3",
+   "name": "hygrosensory interneuron 3",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_4",
+   "name": "hygrosensory interneuron 4",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_5",
+   "name": "hygrosensory interneuron 5",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_6",
+   "name": "hygrosensory interneuron 6",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_7",
+   "name": "hygrosensory interneuron 7",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_8",
+   "name": "hygrosensory interneuron 8",
+   "role": "interneuron"
+  },
+  {
+   "id": "I_hygrosensory_9",
+   "name": "hygrosensory interneuron 9",
+   "role": "interneuron"
+  },
+  {
+   "id": "M_walk_0",
+   "name": "walk motor 0",
+   "role": "motor",
+   "action": "walk"
+  },
+  {
+   "id": "M_walk_1",
+   "name": "walk motor 1",
+   "role": "motor",
+   "action": "walk"
+  },
+  {
+   "id": "M_walk_2",
+   "name": "walk motor 2",
+   "role": "motor",
+   "action": "walk"
+  },
+  {
+   "id": "M_turn_left_0",
+   "name": "turn_left motor 0",
+   "role": "motor",
+   "action": "turn_left"
+  },
+  {
+   "id": "M_turn_left_1",
+   "name": "turn_left motor 1",
+   "role": "motor",
+   "action": "turn_left"
+  },
+  {
+   "id": "M_turn_left_2",
+   "name": "turn_left motor 2",
+   "role": "motor",
+   "action": "turn_left"
+  },
+  {
+   "id": "M_turn_right_0",
+   "name": "turn_right motor 0",
+   "role": "motor",
+   "action": "turn_right"
+  },
+  {
+   "id": "M_turn_right_1",
+   "name": "turn_right motor 1",
+   "role": "motor",
+   "action": "turn_right"
+  },
+  {
+   "id": "M_turn_right_2",
+   "name": "turn_right motor 2",
+   "role": "motor",
+   "action": "turn_right"
+  },
+  {
+   "id": "M_groom_0",
+   "name": "groom motor 0",
+   "role": "motor",
+   "action": "groom"
+  },
+  {
+   "id": "M_groom_1",
+   "name": "groom motor 1",
+   "role": "motor",
+   "action": "groom"
+  },
+  {
+   "id": "M_groom_2",
+   "name": "groom motor 2",
+   "role": "motor",
+   "action": "groom"
+  },
+  {
+   "id": "M_proboscis_extend_0",
+   "name": "proboscis_extend motor 0",
+   "role": "motor",
+   "action": "proboscis_extend"
+  },
+  {
+   "id": "M_proboscis_extend_1",
+   "name": "proboscis_extend motor 1",
+   "role": "motor",
+   "action": "proboscis_extend"
+  },
+  {
+   "id": "M_proboscis_extend_2",
+   "name": "proboscis_extend motor 2",
+   "role": "motor",
+   "action": "proboscis_extend"
+  },
+  {
+   "id": "M_escape_jump_0",
+   "name": "escape_jump motor 0",
+   "role": "motor",
+   "action": "escape_jump"
+  },
+  {
+   "id": "M_escape_jump_1",
+   "name": "escape_jump motor 1",
+   "role": "motor",
+   "action": "escape_jump"
+  },
+  {
+   "id": "M_escape_jump_2",
+   "name": "escape_jump motor 2",
+   "role": "motor",
+   "action": "escape_jump"
+  },
+  {
+   "id": "M_flight_0",
+   "name": "flight motor 0",
+   "role": "motor",
+   "action": "flight"
+  },
+  {
+   "id": "M_flight_1",
+   "name": "flight motor 1",
+   "role": "motor",
+   "action": "flight"
+  },
+  {
+   "id": "M_flight_2",
+   "name": "flight motor 2",
+   "role": "motor",
+   "action": "flight"
+  },
+  {
+   "id": "M_stop_0",
+   "name": "stop motor 0",
+   "role": "motor",
+   "action": "stop"
+  },
+  {
+   "id": "M_stop_1",
+   "name": "stop motor 1",
+   "role": "motor",
+   "action": "stop"
+  },
+  {
+   "id": "M_stop_2",
+   "name": "stop motor 2",
+   "role": "motor",
+   "action": "stop"
+  }
+ ]
+}

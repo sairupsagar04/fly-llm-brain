@@ -1,0 +1,8 @@
+{"presets": {
+  "looming_shadow": {"scenario": "a looming dark shadow approaches fast"},
+  "food": {"scenario": "ripe banana smell and sweet sugar taste"},
+  "wind": {"scenario": "a strong wind gust with vibration"},
+  "hot_dry": {"scenario": "hot dry air, high temperature, no moisture"},
+  "conflict": {"scenario": "sweet sugar taste but a looming predator shadow and cold wind gust"},
+  "silence": {"scenario": "empty neutral chamber, nothing happening"}
+}}

@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fly-brain-llm"
+version = "0.2.0"
+description = "Local LLM (Ollama) translator + Drosophila connectome graph simulation"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+flybrain = "flybrain.cli:main"
+
+[tool.setuptools]
+packages = ["flybrain"]
