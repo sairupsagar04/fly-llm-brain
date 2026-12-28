@@ -55,7 +55,11 @@ export default function BrainBoard() {
           <span className="status-pills">
             <span className={`status-pill ${connPill.cls}`}>{connPill.label}</span>
             <span className={`status-pill ${llm.status === 'ok' ? 'is-live' : ''}`}>
-              LLM {llm.status.toUpperCase()}
+              {health?.llm_provider === 'inferway'
+                ? 'LLM INFERWAY FREE LANE'
+                : health?.llm_provider === 'ollama'
+                  ? 'LLM LOCAL OLLAMA'
+                  : 'LLM OFFLINE'} · {llm.status.toUpperCase()}
             </span>
           </span>
           <span>tick {tick}</span>
@@ -80,7 +84,7 @@ export default function BrainBoard() {
             {health?.tick_ms != null && (
               <>tick {health.tick_ms.toFixed(1)}ms
                 {health.tick_hz ? ` @ ${health.tick_hz}Hz` : ''} · </>)}
-            {health?.ollama.model && <>llm {health.ollama.model}</>}
+            {health?.ollama.model && <>llm {health.llm_provider ?? 'ollama'}:{health.ollama.model}</>}
             {health?.ollama.host && <> @ {health.ollama.host}</>}
           </p>
         )}
@@ -108,8 +112,8 @@ export default function BrainBoard() {
         )}
         {!live && (
           <p className="ledger-warn">
-            BROWSER FALLBACK — connectome not steering; run
-            python3 -m flybrain.server
+            BROWSER FALLBACK — connectome not steering; backend
+            unreachable (local: python3 -m flybrain.server)
           </p>
         )}
       </header>
@@ -146,8 +150,11 @@ export default function BrainBoard() {
       </Section>
 
       <Section title={<>LLM {llm.status === 'ok'
-        ? `(${health?.ollama.model ?? 'ollama'}${health?.ollama.host ? ` @ ${health.ollama.host}` : ''})`
-        : ''}</>}>
+        ? `(${health?.llm_provider ?? 'ollama'}:${health?.ollama.model ?? 'unknown'}${health?.ollama.host ? ` @ ${health.ollama.host}` : ''})`
+        : health?.llm_provider === 'inferway'
+          ? '(Inferway free lane — not connected)'
+          : health?.llm_provider === 'ollama'
+            ? '(local Ollama — not connected)' : ''}</>}>
         {llm.status === 'offline' ? (
           <Notice>LLM offline — connectome running directly</Notice>
         ) : llm.status === 'pending' ? (

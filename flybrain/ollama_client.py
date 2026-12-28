@@ -13,6 +13,7 @@ KEYWORDS={
 }
 
 class OllamaClient:
+    provider = "ollama"
     def __init__(self, host="http://localhost:11434", model="qwen2.5-coder:3b", timeout=60):
         self.host=host.rstrip("/"); self.model=model; self.timeout=timeout
     def generate(self, prompt: str) -> str:

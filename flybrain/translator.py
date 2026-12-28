@@ -35,10 +35,10 @@ class ScenarioTranslator:
                     raw = self.client.generate(
                         SCENARIO_PROMPT + scenario)
                 except Exception as exc:
-                    errors.append(f"ollama unreachable: {exc.__class__.__name__}")
+                    errors.append(f"{getattr(self.client, 'provider', 'llm')} unreachable: {exc.__class__.__name__}")
                     break
                 reading = parse_sensory_schema(
-                    raw, provenance=f"ollama:{self.client.model}")
+                    raw, provenance=f"{getattr(self.client, 'provider', 'ollama')}:{self.client.model}")
                 if reading.valid:
                     return reading
                 errors.extend(reading.errors)
@@ -76,7 +76,7 @@ class ReadoutTranslator:
             try:
                 text = self.client.generate(prompt).strip()
                 if text:
-                    return text, f"ollama:{self.client.model}"
+                    return text, f"{getattr(self.client, 'provider', 'ollama')}:{self.client.model}"
             except Exception:
                 pass
         top = sorted(motor.items(), key=lambda kv: -kv[1])[:3]

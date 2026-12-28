@@ -31,6 +31,11 @@ export interface BackendHealth {
                 sign_counts?: Record<string, number>
                 license?: string | null; attribution?: string | null } | null
   ollama: { available: boolean; model: string | null; host?: string | null }
+  /** Hosted-path provider reporting: 'ollama' (local) | 'inferway'
+   *  (hosted free lane) | 'none'. Optional for older backends. */
+  llm_provider?: string | null
+  llm?: { provider: string | null; available: boolean
+          model: string | null; host?: string | null } | null
   /** Phase 0 instrumentation — all optional; older backends omit them. */
   mode?: string | null
   tick_hz?: number | null

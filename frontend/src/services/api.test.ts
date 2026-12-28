@@ -73,6 +73,20 @@ describe('parseHealth Phase 0 fields (defensive)', () => {
     expect(h.warnings).toEqual(['9 unreachable motor neurons'])
   })
 
+  it('hosted health payload: inferway provider parsed honestly', () => {
+    const h = parseHealth({
+      llm_status: 'connectome-only', llm_provider: 'inferway',
+      llm: { provider: 'inferway', available: false,
+             model: 'qwen/qwen4-35b-a3b-uncensored',
+             host: 'https://api.inferway.ai/v1' },
+      ollama: { available: false, model: null, host: null },
+    })
+    expect(h.llm_provider).toBe('inferway')
+    expect(h.llm?.available).toBe(false)
+    expect(h.ollama.available).toBe(false)
+    expect(h.ollama.model).toBe('qwen/qwen4-35b-a3b-uncensored')
+  })
+
   it('garbage health payload degrades to connectome-only defaults', () => {
     const h = parseHealth(undefined)
     expect(h.llm_status).toBe('connectome-only')

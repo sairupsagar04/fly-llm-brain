@@ -21,7 +21,7 @@ Contract:
 - LLM is strictly async/event-driven: run_scenario / explain / major
   state transition spawn a background task (translator in a thread);
   the tick loop never waits on Ollama. Latest result rides subsequent
-  ticks. If Ollama is unreachable, llm.status="offline" and the UI
+  ticks. If the LLM provider (Ollama local / Inferway hosted) is unreachable, llm.status="offline" and the UI
   shows "LLM offline -- connectome running directly" (no fake text).
 - Modes: connectome_rate | connectome_spiking (server-side). Evolved
   MLP / reflex modes are browser-local; set_mode for those is acked
@@ -45,7 +45,7 @@ from pathlib import Path
 from .connectome import (channel_coverage, load_connectome,
                          sensory_from_channels, simulate)
 from .decoder import CommandFilter, decode_motor, filter_info, pathways_payload
-from .ollama_client import OllamaClient
+from .llm_provider import make_llm_client
 from .spiking import simulate_spiking
 from .translator import ReadoutTranslator, ScenarioTranslator
 from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
@@ -148,8 +148,9 @@ def persistent_state_info() -> dict:
     }
 
 
-def health_payload(conn, client, ollama_available, normalize="post",
-                   tick_stats: TickStats | None = None) -> dict:
+def health_payload(conn, client, llm_available, normalize="post",
+                   tick_stats: TickStats | None = None,
+                   llm_provider: str | None = None) -> dict:
     """Full /health body. Pure function so tests need no FastAPI."""
     warnings = load_warnings(conn)
     return {
@@ -183,10 +184,20 @@ def health_payload(conn, client, ollama_available, normalize="post",
                             "2024; Schlegel et al. 2024 annotations)"
                             if "FlyWire" in conn.source_label else None),
         },
-        "ollama": {"available": bool(client and ollama_available),
+        # Generic provider block (ollama = local, inferway = hosted
+        # free lane).  "ollama" kept as a legacy alias for older
+        # frontends; it mirrors the same values, never a second LLM.
+        "llm_provider": llm_provider or (
+            getattr(client, "provider", None) if client else "none"),
+        "llm": {"provider": llm_provider or (
+                    getattr(client, "provider", None) if client else "none"),
+                "available": bool(client and llm_available),
+                "model": client.model if client else None,
+                "host": client.host if client else None},
+        "ollama": {"available": bool(client and llm_available),
                    "model": client.model if client else None,
                    "host": client.host if client else None},
-        "llm_status": "connected" if client and ollama_available
+        "llm_status": "connected" if client and llm_available
                       else "connectome-only",
         "tick_hz": TICK_HZ,
         "modes": ["connectome_rate", "connectome_spiking"],
@@ -196,7 +207,7 @@ def health_payload(conn, client, ollama_available, normalize="post",
 class Session:
     """One browser connection's world + connectome steering state."""
 
-    def __init__(self, conn, client: OllamaClient | None,
+    def __init__(self, conn, client,
                  tick_stats: TickStats | None = None):
         self.conn = conn
         self.client = client
@@ -436,7 +447,7 @@ class Session:
 
 def create_app(connections=None, neurons=None, source_label=None,
                normalize="post", ollama_host=None, model=None,
-               use_llm=True):
+               use_llm=True, llm_provider=None):
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
     # Default brain: the real FlyWire FAFB v783 subcircuit extract
@@ -453,24 +464,37 @@ def create_app(connections=None, neurons=None, source_label=None,
             "FlyWire FAFB v783 subcircuit (CC BY-NC 4.0)" if use_flywire
             else "SYNTHETIC SAMPLE (not FlyWire)"),
         normalize=normalize)
-    client = OllamaClient(ollama_host or os.environ.get(
-        "OLLAMA_HOST", "http://localhost:11434"),
-        model or os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:3b")) \
-        if use_llm else None
+    # LLM_PROVIDER env selects ollama (local default) | inferway
+    # (hosted free lane, key from INFERWAY_API_KEY host env only) |
+    # none.  Inferway selected without a key -> client None ->
+    # honest connectome-only, provider still reported in /health.
+    if use_llm:
+        client, configured_provider = make_llm_client(
+            llm_provider, ollama_host=ollama_host, model=model)
+    else:
+        client, configured_provider = None, "none"
     app = FastAPI(title="Fly-LLM-Brain connectome bridge")
-    app.add_middleware(CORSMiddleware, allow_origins=["*"],
+    # CORS: FRONTEND_ORIGIN (comma-separated) restricts origins when
+    # set (set it to the exact Vercel origin in production).  Unset
+    # defaults to "*" -- acceptable for this read-only public demo
+    # (no auth, no secrets, mutations only move a simulated fly),
+    # and documented as such in README/render.yaml.
+    origins = [o.strip() for o in
+               os.environ.get("FRONTEND_ORIGIN", "").split(",") if o.strip()]
+    app.add_middleware(CORSMiddleware, allow_origins=origins or ["*"],
                        allow_methods=["*"], allow_headers=["*"])
-    health_cache = {"at": 0.0, "ollama": False}
+    health_cache = {"at": 0.0, "llm": False}
     tick_stats = TickStats()
 
     @app.get("/health")
     async def health():
         now = time.monotonic()
         if client is not None and now - health_cache["at"] > 10:
-            health_cache["ollama"] = await asyncio.to_thread(client.available)
+            health_cache["llm"] = await asyncio.to_thread(client.available)
             health_cache["at"] = now
-        return health_payload(conn, client, health_cache["ollama"],
-                              normalize=normalize, tick_stats=tick_stats)
+        return health_payload(conn, client, health_cache["llm"],
+                              normalize=normalize, tick_stats=tick_stats,
+                              llm_provider=configured_provider)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
@@ -510,8 +534,9 @@ def create_app(connections=None, neurons=None, source_label=None,
 
 def main(argv=None):
     p = argparse.ArgumentParser(prog="flybrain.server")
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8000)
+    p.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    p.add_argument("--port", type=int,
+                   default=int(os.environ.get("PORT", "8000")))
     p.add_argument("--connections", default=None)
     p.add_argument("--neurons", default=None)
     p.add_argument("--source-label", default=None)
@@ -519,10 +544,14 @@ def main(argv=None):
                    default="post")
     p.add_argument("--no-llm", action="store_true",
                    help="connectome-only; LLM reported offline")
+    p.add_argument("--llm-provider", choices=["ollama", "inferway", "none"],
+                   default=None,
+                   help="default: LLM_PROVIDER env, else ollama (local)")
     args = p.parse_args(argv)
     import uvicorn
     app = create_app(args.connections, args.neurons, args.source_label,
-                     args.normalize, use_llm=not args.no_llm)
+                     args.normalize, use_llm=not args.no_llm,
+                     llm_provider=args.llm_provider)
     uvicorn.run(app, host=args.host, port=args.port)
 
 

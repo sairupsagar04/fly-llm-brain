@@ -1,0 +1,32 @@
+# Fly-LLM-Brain connectome backend on Render (free tier).
+# Frontend stays on Vercel; point it here with
+# VITE_API_BASE_URL=https://<this-service>.onrender.com and
+# VITE_WS_BASE_URL=wss://<this-service>.onrender.com
+# Free tier sleeps when idle: first request after a quiet period
+# can take ~1 minute to wake. That is expected, not a failure.
+services:
+  - type: web
+    name: fly-llm-brain-api
+    runtime: python
+    plan: free
+    branch: main
+    buildCommand: pip install -r requirements-server.txt
+    startCommand: python3 -m flybrain.server --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: LLM_PROVIDER
+        value: inferway
+      - key: INFERWAY_MODEL
+        value: qwen/qwen4-35b-a3b-uncensored
+      # Paste the key in the Render dashboard only. Never in this
+      # file, the repo, the frontend, or chat. Keep the key set to
+      # "Free tier only" in the Inferway console.
+      - key: INFERWAY_API_KEY
+        sync: false
+      # Set to the exact Vercel origin (comma-separated for several)
+      # to restrict CORS. Unset = "*" for this read-only public demo
+      # (no auth, no secrets; mutations only move a simulated fly).
+      - key: FRONTEND_ORIGIN
+        sync: false
+      - key: PYTHONUNBUFFERED
+        value: "1"

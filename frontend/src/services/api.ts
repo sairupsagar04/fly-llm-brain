@@ -3,9 +3,18 @@ import type {
   SourceMode, TickPayload,
 } from '../store/useSimStore'
 
-const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? 'http://localhost:8000'
-export const wsUrl = (import.meta.env.VITE_WS_URL as string | undefined)
-  ?? apiUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws'
+// Hosted path: set VITE_API_BASE_URL=https://<render-host> and
+// VITE_WS_BASE_URL=wss://<render-host> in Vercel env. Legacy
+// VITE_API_URL / VITE_WS_URL still honoured. No keys ever go in
+// frontend env -- the Inferway key lives only on the backend host.
+const apiUrl = (import.meta.env.VITE_API_BASE_URL as string | undefined)
+  ?? (import.meta.env.VITE_API_URL as string | undefined)
+  ?? 'http://localhost:8000'
+const wsBase = (import.meta.env.VITE_WS_BASE_URL as string | undefined)
+  ?? (import.meta.env.VITE_WS_URL as string | undefined)
+export const wsUrl = wsBase
+  ? wsBase.replace(/\/$/, '') + (wsBase.replace(/\/$/, '').endsWith('/ws') ? '' : '/ws')
+  : apiUrl.replace(/^http/, 'ws').replace(/\/$/, '') + '/ws'
 
 const STATE_MAP: Record<string, FlightState> = {
   CRUISING: 'CRUISING', AVOIDING: 'AVOIDING', EVADING: 'EVADING',
@@ -121,10 +130,20 @@ export function parseHealth(h: any): BackendHealth {
     llm_status: String(obj.llm_status ?? 'connectome-only'),
     connectome: obj.connectome ?? null,
     ollama: {
-      available: !!obj.ollama?.available,
-      model: typeof obj.ollama?.model === 'string' ? obj.ollama.model : null,
-      host: typeof obj.ollama?.host === 'string' ? obj.ollama.host : null,
+      available: !!(obj.llm?.available ?? obj.ollama?.available),
+      model: typeof (obj.llm?.model ?? obj.ollama?.model) === 'string'
+        ? (obj.llm?.model ?? obj.ollama?.model) : null,
+      host: typeof (obj.llm?.host ?? obj.ollama?.host) === 'string'
+        ? (obj.llm?.host ?? obj.ollama?.host) : null,
     },
+    llm_provider: typeof (obj.llm_provider ?? obj.llm?.provider) === 'string'
+      ? (obj.llm_provider ?? obj.llm?.provider) : null,
+    llm: obj.llm && typeof obj.llm === 'object' ? {
+      provider: typeof obj.llm.provider === 'string' ? obj.llm.provider : null,
+      available: !!obj.llm.available,
+      model: typeof obj.llm.model === 'string' ? obj.llm.model : null,
+      host: typeof obj.llm.host === 'string' ? obj.llm.host : null,
+    } : null,
     mode: typeof obj.mode === 'string' ? obj.mode
       : typeof obj.backend_mode === 'string' ? obj.backend_mode : null,
     tick_hz: pickNum(obj, ['tick_hz', 'tick_rate_hz']) ?? null,
@@ -157,7 +176,7 @@ export interface BackendClient {
  * Bidirectional backend client with exponential-backoff reconnection.
  * source: 'auto' (live when reachable, else browser fallback),
  * 'live' (keep retrying, never mock), 'mock' (never connect).
- * Status: connected (backend+LLM), connectome-only (backend, no Ollama),
+ * Status: connected (backend+LLM), connectome-only (backend, LLM offline),
  * connecting, mock (browser fallback running).
  */
 export function connectBackend(
@@ -179,7 +198,7 @@ export function connectBackend(
   async function pollHealth() {
     const h = await fetchHealth()
     onHealth(h)
-    llmAvailable = !!h?.ollama.available
+    llmAvailable = !!(h?.llm?.available ?? h?.ollama.available)
     if (ws && ws.readyState === WebSocket.OPEN) onStatus(statusForOpen())
     return h
   }

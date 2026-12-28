@@ -167,6 +167,7 @@ is modest); spiking thrust mean |delta| 0.0288 -> 0.0093.
 - `flybrain/viz.py` — visualisation data JSON (schema v1) + self-contained HTML viewer
 - `flybrain/benchmarks.py` — internal consistency benchmark scenarios (`--benchmark`)
 - `flybrain/ollama_client.py` — Ollama `/api/generate`, JSON modality parsing/validation, labelled fallbacks
+- `flybrain/llm_provider.py` — provider selection: local Ollama (default) or hosted Inferway free lane (key from host env only)
 - `flybrain/pipeline.py` — scenario → modalities → simulation → motor → interpretation
 - `flybrain/translator.py` — LLM as periphery translator only (scenario→sensory,
   readout→summary); it cannot override graph dynamics
@@ -257,7 +258,52 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 npm test && npm run build
 ```
 Backend contract: see "Live bridge" above — bidirectional WebSocket
-(`VITE_WS_URL`, default derived from `VITE_API_URL=http://localhost:8000`),
+(`VITE_WS_BASE_URL`, default derived from
+`VITE_API_BASE_URL=http://localhost:8000`; legacy `VITE_WS_URL` /
+`VITE_API_URL` still honoured),
 mutations up, ticks + real pathways down, exponential-backoff reconnect,
 manual Auto/Live/Browser-fallback source switch. No backend detected →
 labelled browser fallback with LLM offline (no fabricated reasoning).
+
+
+## Hosted path (Vercel frontend + Render backend + Inferway LLM)
+
+Runs without the laptop: frontend on Vercel, connectome backend on
+Render free tier, LLM translator on the Inferway free lane
+(OpenAI-compatible `https://api.inferway.ai/v1`, default model
+`qwen/qwen4-35b-a3b-uncensored` — a free-tier Qwen model; other
+catalogue models are pay-as-you-go, so keep the key set to
+"Free tier only" in the Inferway console). The connectome, strict
+sensory schema and labelled fallbacks are identical to local mode;
+only the translator endpoint changes. `/health` reports
+`llm_provider` + `llm_status` honestly — no key or a dead key means
+`connectome-only`, never a fake "connected". UI pills read
+LLM LOCAL OLLAMA / LLM INFERWAY FREE LANE / LLM OFFLINE.
+
+Exact deploy steps:
+
+1. Render: New → Blueprint (or Web Service) from this repo —
+   `render.yaml` declares the free Python service
+   `fly-llm-brain-api`, health check `/health`, start
+   `python3 -m flybrain.server --host 0.0.0.0 --port $PORT`.
+2. Render service → Environment: paste `INFERWAY_API_KEY` yourself
+   (dashboard only — never repo/frontend/chat). Optionally set
+   `FRONTEND_ORIGIN` to the exact Vercel origin to restrict CORS
+   (unset = `*`, acceptable for this read-only public demo: no
+   auth, no secrets, mutations only move a simulated fly).
+3. Wait for deploy, then open `https://<service>.onrender.com/health`
+   — expect `llm_provider: "inferway"` and, with a valid key,
+   `llm_status: "connected"`. Free tier sleeps when idle; first
+   request can take ~1 minute to wake.
+4. Vercel project → Settings → Environment Variables:
+   `VITE_API_BASE_URL=https://<service>.onrender.com` and
+   `VITE_WS_BASE_URL=wss://<service>.onrender.com`, then redeploy.
+5. Open the Vercel URL: pill should read LIVE CONNECTOME +
+   LLM INFERWAY FREE LANE; run a scenario and check provenance
+   reads `inferway:<model>`. Until step 5 succeeds, hosted LLM is
+   unverified — a green build alone proves nothing.
+
+Local mode is unchanged: no env vars = Ollama
+`qwen2.5-coder:3b` on `localhost:11434`. `LLM_PROVIDER=inferway`
+with `INFERWAY_API_KEY` in your shell env also works locally for
+testing; `LLM_PROVIDER=none` forces connectome-only.
