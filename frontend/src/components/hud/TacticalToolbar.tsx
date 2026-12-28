@@ -17,11 +17,12 @@ export default function TacticalToolbar() {
   const placement = useSimStore(s => s.placement)
   const source = useSimStore(s => s.source)
   const showRays = useSimStore(s => s.showRays)
+  const showDevMeter = useSimStore(s => s.showDevMeter)
   const training = useSimStore(s => s.training)
   const {
     addObstacle, removeObstacle, triggerThreat, dropFood, togglePause,
     resetFly, setCamera, toggleLight, setPlacement, setSource,
-    toggleRays, setTraining,
+    toggleRays, toggleDevMeter, setTraining,
   } = useSimStore.getState()
 
   const placeBtn = (mode: PlacementMode, label: string) => (
@@ -70,6 +71,9 @@ export default function TacticalToolbar() {
         </Button>
         <Button active={showRays} onClick={toggleRays} aria-pressed={showRays}>
           Sightlines
+        </Button>
+        <Button active={showDevMeter} onClick={toggleDevMeter} aria-pressed={showDevMeter}>
+          FPS
         </Button>
       </div>
       <div className="strip-group">

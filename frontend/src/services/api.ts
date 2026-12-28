@@ -13,6 +13,52 @@ const STATE_MAP: Record<string, FlightState> = {
   APPROACHING: 'FORAGING', ESCAPING: 'EVADING', HOVERING: 'CRUISING',
 }
 
+const numOrUndef = (x: unknown): number | undefined =>
+  (typeof x === 'number' && Number.isFinite(x) ? x : undefined)
+
+/** First finite number among alias keys (backend field names are
+ *  evolving in Phase 0/1; missing fields must never break the client). */
+function pickNum(obj: Record<string, any> | undefined, keys: string[]): number | undefined {
+  if (!obj || typeof obj !== 'object') return undefined
+  for (const k of keys) {
+    const v = numOrUndef(obj[k])
+    if (v !== undefined) return v
+  }
+  return undefined
+}
+
+/** Server timestamp in ms from any plausible field/unit. Values that
+ *  look like epoch seconds are scaled; monotonic ms pass through —
+ *  only spacing matters, the epoch is re-anchored client-side. */
+export function pickServerTimeMs(p: Record<string, any>): number | undefined {
+  const ms = pickNum(p, [
+    'server_time_ms', 'server_timestamp_ms', 'timestamp_ms', 'ts_ms',
+    'server_ts_ms', 'time_ms', 'serverTimeMs',
+  ])
+  if (ms !== undefined) return ms
+  const sec = pickNum(p, ['server_time', 'server_timestamp', 'timestamp', 'ts'])
+  if (sec === undefined) return undefined
+  // Epoch seconds are ~1.7e9; epoch ms ~1.7e12; monotonic s are small.
+  return sec > 1e11 ? sec : sec * 1000
+}
+
+/** Decoder filter constants: flat numeric record, or null/absent. */
+export function pickDecoder(obj: Record<string, any> | undefined): Record<string, number> | undefined {
+  if (!obj || typeof obj !== 'object') return undefined
+  for (const k of ['decoder', 'decoder_filter', 'motor_filter', 'filter', 'decoder_constants']) {
+    const v = obj[k]
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const out: Record<string, number> = {}
+      for (const [key, val] of Object.entries(v)) {
+        const n = numOrUndef(val)
+        if (n !== undefined) out[key] = n
+      }
+      if (Object.keys(out).length > 0) return out
+    }
+  }
+  return undefined
+}
+
 /** Validate + normalise a backend tick. Unknown fields tolerated;
  *  missing sensory channels default to 0 rather than crashing. */
 export function normalizePayload(v: unknown): TickPayload | null {
@@ -27,6 +73,9 @@ export function normalizePayload(v: unknown): TickPayload | null {
       ? p.pathways : undefined
   return {
     tick: p.tick,
+    seq: pickNum(p, ['seq', 'sequence', 'seq_no']),
+    serverTimeMs: pickServerTimeMs(p),
+    decoder: pickDecoder(p),
     fly: { pos: vec(p.fly.pos), vel: vec(p.fly.vel), rot: vec(p.fly.rot), wing_speed: num(p.fly.wing_speed, 1) },
     sensory: {
       vision_left: num(p.sensory.vision_left), vision_center: num(p.sensory.vision_center),
@@ -64,17 +113,35 @@ export function normalizePayload(v: unknown): TickPayload | null {
   }
 }
 
+/** Normalise /health defensively: Phase 0 fields (tick_ms, decoder
+ *  constants, ollama host, warnings, mode) are optional. */
+export function parseHealth(h: any): BackendHealth {
+  const obj = (h && typeof h === 'object') ? h : {}
+  return {
+    llm_status: String(obj.llm_status ?? 'connectome-only'),
+    connectome: obj.connectome ?? null,
+    ollama: {
+      available: !!obj.ollama?.available,
+      model: typeof obj.ollama?.model === 'string' ? obj.ollama.model : null,
+      host: typeof obj.ollama?.host === 'string' ? obj.ollama.host : null,
+    },
+    mode: typeof obj.mode === 'string' ? obj.mode
+      : typeof obj.backend_mode === 'string' ? obj.backend_mode : null,
+    tick_hz: pickNum(obj, ['tick_hz', 'tick_rate_hz']) ?? null,
+    tick_ms: pickNum(obj, ['tick_ms', 'tick_duration_ms', 'tick_compute_ms'])
+      ?? pickNum(obj.tick, ['ms', 'duration_ms', 'compute_ms']) ?? null,
+    decoder: pickDecoder(obj) ?? null,
+    warnings: Array.isArray(obj.warnings)
+      ? obj.warnings.filter((w: unknown) => typeof w === 'string') : [],
+  }
+}
+
 export async function fetchHealth(): Promise<BackendHealth | null> {
   try {
     const r = await fetch(`${apiUrl.replace(/\/$/, '')}/health`,
                           { signal: AbortSignal.timeout(2500) })
     if (!r.ok) return null
-    const h = await r.json()
-    return {
-      llm_status: String(h.llm_status ?? 'connectome-only'),
-      connectome: h.connectome ?? null,
-      ollama: { available: !!h.ollama?.available, model: h.ollama?.model ?? null },
-    }
+    return parseHealth(await r.json())
   } catch {
     return null
   }

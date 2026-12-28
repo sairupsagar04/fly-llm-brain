@@ -7,21 +7,60 @@ reset to ``reset`` after a spike. Negative weights are inhibitory. There are
 no axonal delays, no neuromodulation and no fitted parameters — thresholds
 and gain are stated defaults the caller can change, and every result carries
 them so a readout can be reproduced exactly.
+
+Phase 1 persistent state: ``simulate_spiking(..., state=prev.state)`` carries
+membrane potentials, refractory counters and the previous step's spike set
+across calls, so the live bridge integrates across ticks instead of
+restarting from reset every tick. Spike counts / firing rates in the result
+are per-call-window only (they describe this call's ``steps``), never a
+cumulative total — the membrane is the persistent part, not the readout.
+
+Propagation iterates outgoing edges of neurons that actually spiked rather
+than scanning every edge for membership in the spike set each step (the
+original loop cost ~115 ms for 60 steps on the 1,447-neuron FlyWire
+subcircuit, over the 55.6 ms tick budget). The update rule is unchanged;
+only floating-point summation order of synaptic input differs.
 """
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 from .connectome import Connectome
 
+_OUTGOING_CACHE: dict = {}
+
+
+def _outgoing(conn: Connectome):
+    """pre_index -> [(post_index, weight)], cached like fast.py's CSR."""
+    key = (id(conn), conn.n, conn.edges)
+    out = _OUTGOING_CACHE.get(key)
+    if out is None:
+        out = conn.outgoing()
+        _OUTGOING_CACHE.clear()
+        _OUTGOING_CACHE[key] = out
+    return out
+
+
+@dataclass
+class SpikeState:
+    """Carried LIF state between calls (membrane + refractory + spikes)."""
+    membrane: list[float]
+    refractory: list[int]
+    prev_spikes: list[int] = field(default_factory=list)
+
+    @classmethod
+    def fresh(cls, n: int, reset: float = 0.0) -> "SpikeState":
+        return cls(membrane=[reset] * n, refractory=[0] * n, prev_spikes=[])
+
 
 @dataclass
 class SpikeResult:
     history: list[list[float]]          # membrane potential per step
     raster: list[list[int]]             # neuron indices that spiked, per step
-    spike_counts: list[int]
+    spike_counts: list[int]             # per-call window, not cumulative
     final: list[float]                  # normalised firing rate per neuron (0-1)
     params: dict = field(default_factory=dict)
     mode: str = "spiking"
+    state: SpikeState | None = None     # pass back in for persistent membrane
 
     def motor_readout(self, conn: Connectome):
         """Strongest normalised firing rate per motor action (same shape as rate mode)."""
@@ -34,7 +73,8 @@ class SpikeResult:
 
 def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
                      dt_ms=1.0, tau_ms=20.0, threshold=1.0, reset=0.0,
-                     refractory_steps=2, gain=3.0, input_gain=12.0) -> SpikeResult:
+                     refractory_steps=2, gain=3.0, input_gain=12.0,
+                     state: SpikeState | None = None) -> SpikeResult:
     """Run LIF dynamics. Sensory values (0-1) are a sustained input current.
 
     ``gain`` scales synaptic voltage jumps (post-normalised weights sum to
@@ -42,6 +82,10 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
     threshold); ``input_gain`` scales the injected sensory current, which
     enters as ``(dt/tau) * current`` per step. Both are explicit because
     weight scaling is the classic way spiking readouts go wrong.
+
+    ``state`` (from a previous result's ``.state``) continues membrane /
+    refractory / previous-spike state; ``None`` starts from reset exactly
+    as before. The passed state is copied, never mutated.
     """
     if steps < 1: raise ValueError("steps>=1")
     if tau_ms <= 0 or dt_ms <= 0: raise ValueError("dt_ms and tau_ms must be > 0")
@@ -51,22 +95,37 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
         if nid not in conn.index: raise KeyError(f"unknown sensory neuron {nid}")
         inp[conn.index[nid]] = max(0.0, min(1.0, float(v))) * input_gain
     leak = math.exp(-dt_ms / tau_ms)
-    v = [reset] * conn.n
-    refractory = [0] * conn.n
+    if state is None:
+        v = [reset] * conn.n
+        refractory = [0] * conn.n
+        prev_spikes: list[int] = []
+    else:
+        if len(state.membrane) != conn.n or len(state.refractory) != conn.n:
+            raise ValueError(
+                f"spiking state length != neurons {conn.n}")
+        if not all(math.isfinite(x) for x in state.membrane):
+            raise ValueError("spiking state membrane contains non-finite values")
+        if any(not 0 <= i < conn.n for i in state.prev_spikes):
+            raise ValueError("spiking state prev_spikes index out of range")
+        v = [float(x) for x in state.membrane]
+        refractory = [int(x) for x in state.refractory]
+        prev_spikes = list(state.prev_spikes)
     counts = [0] * conn.n
-    prev_spikes: set[int] = set()
+    outgoing = _outgoing(conn)
     history, raster = [], []
     for _ in range(steps):
+        # Synaptic jumps from the previous step's spikes only.
+        synaptic = [0.0] * conn.n
+        for pre in prev_spikes:
+            for post, w in outgoing[pre]:
+                synaptic[post] += gain * w
         nxt = list(v)
         for i in range(conn.n):
             if refractory[i] > 0:
                 refractory[i] -= 1
                 nxt[i] = reset
                 continue
-            s = (dt_ms / tau_ms) * inp[i]
-            for k in range(conn.indptr[i], conn.indptr[i + 1]):
-                if conn.indices[k] in prev_spikes:
-                    s += gain * conn.weights[k]
+            s = (dt_ms / tau_ms) * inp[i] + synaptic[i]
             # Leak-decayed potential plus this step's input / synaptic jumps.
             nxt[i] = reset + (v[i] - reset) * leak + s
         v = nxt
@@ -76,12 +135,15 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
             counts[i] += 1
             v[i] = reset
             refractory[i] = refractory_steps
-        prev_spikes = set(spiked)
+        prev_spikes = spiked
         raster.append(spiked)
         history.append(list(v))
     max_possible = max(1, steps // (refractory_steps + 1))
     rates = [min(1.0, c / max_possible) for c in counts]
     params = {"dt_ms": dt_ms, "tau_ms": tau_ms, "threshold": threshold,
               "reset": reset, "refractory_steps": refractory_steps,
-              "gain": gain, "input_gain": input_gain, "steps": steps}
-    return SpikeResult(history, raster, counts, rates, params)
+              "gain": gain, "input_gain": input_gain, "steps": steps,
+              "persistent_state": state is not None}
+    carried = SpikeState(membrane=list(v), refractory=list(refractory),
+                         prev_spikes=list(prev_spikes))
+    return SpikeResult(history, raster, counts, rates, params, state=carried)

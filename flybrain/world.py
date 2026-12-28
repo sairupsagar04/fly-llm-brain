@@ -16,6 +16,15 @@ WIND = (0.55, 0.0, 0.22)
 RAY_OFFSETS = (-1.15, -0.6, -0.22, 0.0, 0.22, 0.6, 1.15)
 RAY_RANGE = 5.0
 WORLD_RADIUS = 30.0
+# Collision response (Phase 1): positional push-out is spread over this
+# many ticks instead of teleporting in one tick, plus a decaying outward
+# velocity impulse. Deep penetration (centre well inside the obstacle)
+# uses the larger fraction so the fly cannot get stuck inside.
+COLLISION_CORRECTION_TICKS = 3
+COLLISION_DEEP_FRACTION = 0.6
+COLLISION_IMPULSE_GAIN = 2.0      # impulse speed per metre of penetration
+COLLISION_IMPULSE_MAX = 0.6       # m/s cap on the impulse kick
+COLLISION_IMPULSE_TAU_S = 0.12    # impulse decay time constant
 
 
 def _clamp(v, a=0.0, b=1.0):
@@ -79,6 +88,12 @@ class World:
     state: str = "CRUISING"
     next_id: int = 1000
     rng: random.Random = field(default_factory=lambda: random.Random(11))
+    # Collision smoothing state: queued positional correction (xz metres)
+    # still to apply, ticks left to spread it over, and decaying impulse
+    # velocity (xz m/s). All zero when not in contact.
+    pending_correction: list = field(default_factory=lambda: [0.0, 0.0])
+    pending_correction_ticks: int = 0
+    impulse_vel: list = field(default_factory=lambda: [0.0, 0.0])
 
     @classmethod
     def fresh(cls):
@@ -175,6 +190,9 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     if world.landed:
         world.wing_speed = 0.06
         world.vel = [0.0, 0.0, 0.0]
+        world.pending_correction = [0.0, 0.0]
+        world.pending_correction_ticks = 0
+        world.impulse_vel = [0.0, 0.0]
         if world.time >= world.takeoff_at:
             world.landed = False
             world.pos[1] += 0.35
@@ -209,21 +227,65 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     world.vy_smooth += (_clamp(vy, -1.15, 1.7) - world.vy_smooth) * (1 - math.exp(-6 * dt))
     vy = world.vy_smooth
     fx, fz = math.sin(world.heading), -math.cos(world.heading)
-    world.vel = [fx * speed, vy, fz * speed]
+    # Decaying collision impulse rides on top of flight velocity and is
+    # reported in vel, so the payload velocity matches actual motion.
+    world.vel = [fx * speed + world.impulse_vel[0], vy,
+                 fz * speed + world.impulse_vel[1]]
     world.pos = [world.pos[0] + world.vel[0] * dt,
                  world.pos[1] + vy * dt,
                  world.pos[2] + world.vel[2] * dt]
+    impulse_decay = math.exp(-dt / COLLISION_IMPULSE_TAU_S)
+    world.impulse_vel = [world.impulse_vel[0] * impulse_decay,
+                         world.impulse_vel[1] * impulse_decay]
     new_ground = terrain_height(world.pos[0], world.pos[2])  # new xz, not old
     world.pos[1] = _clamp(world.pos[1], new_ground + 0.38, new_ground + 7)
-    # collision push-out (body physics)
+    # Collision response (Phase 1): the old code teleported pos by the
+    # full push-out in one tick. Now the correction is queued and spread
+    # in equal installments over COLLISION_CORRECTION_TICKS ticks, plus
+    # a capped outward velocity impulse. New penetration tops the queue
+    # up only by the shortfall the queued remainder does not already
+    # cover; deep penetration applies COLLISION_DEEP_FRACTION at once
+    # so the fly cannot remain stuck near an obstacle centre.
     for o in world.obstacles:
         dx, dz = world.pos[0] - o.pos[0], world.pos[2] - o.pos[2]
         dh = math.hypot(dx, dz)
         if dh < o.radius + 0.16 and world.pos[1] < o.pos[1] + o.height:
             push = o.radius + 0.18 - dh
             nx, nz = (dx / dh, dz / dh) if dh > 0.001 else (1.0, 0.0)
-            world.pos[0] += nx * push
-            world.pos[2] += nz * push
+            queued_along = (world.pending_correction[0] * nx
+                            + world.pending_correction[1] * nz)
+            shortfall = push - queued_along
+            if shortfall > 0:
+                world.pending_correction[0] += nx * shortfall
+                world.pending_correction[1] += nz * shortfall
+                world.pending_correction_ticks = max(
+                    world.pending_correction_ticks,
+                    COLLISION_CORRECTION_TICKS)
+            impulse_along = (world.impulse_vel[0] * nx
+                             + world.impulse_vel[1] * nz)
+            impulse_target = min(COLLISION_IMPULSE_MAX,
+                                 COLLISION_IMPULSE_GAIN * push)
+            if impulse_along < impulse_target:
+                kick = impulse_target - impulse_along
+                world.impulse_vel[0] += nx * kick
+                world.impulse_vel[1] += nz * kick
+            if dh < 0.5 * (o.radius + 0.16):
+                deep = COLLISION_DEEP_FRACTION * push
+                world.pos[0] += nx * deep
+                world.pos[2] += nz * deep
+                world.pending_correction[0] -= nx * deep
+                world.pending_correction[1] -= nz * deep
+    if world.pending_correction_ticks > 0:
+        ticks_left = world.pending_correction_ticks
+        step = [world.pending_correction[0] / ticks_left,
+                world.pending_correction[1] / ticks_left]
+        world.pos[0] += step[0]
+        world.pos[2] += step[1]
+        world.pending_correction[0] -= step[0]
+        world.pending_correction[1] -= step[1]
+        world.pending_correction_ticks -= 1
+        if world.pending_correction_ticks == 0:
+            world.pending_correction = [0.0, 0.0]
     # landing on food
     for f in world.foods:
         if math.dist(world.pos, f.pos) < 0.5 and sensory["odor"] > 0.6:

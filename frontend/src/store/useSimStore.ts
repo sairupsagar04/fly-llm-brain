@@ -4,6 +4,7 @@ import {
   type ControlMode, type FlightState, type Food, type Genome, type Motor,
   type Obstacle, type ObstacleKind, type Sensory, type SimState, type Vec3,
 } from '../sim/engine'
+import { PoseBuffer, ServerClockMapper, quatFromPose, type PoseSampleMode, type Quat } from '../sim/poseBuffer'
 
 export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
 export type CameraMode = 'orbit' | 'chase' | 'pov'
@@ -29,7 +30,13 @@ export interface BackendHealth {
   connectome: { source_label: string; neurons: number; edges: number
                 sign_counts?: Record<string, number>
                 license?: string | null; attribution?: string | null } | null
-  ollama: { available: boolean; model: string | null }
+  ollama: { available: boolean; model: string | null; host?: string | null }
+  /** Phase 0 instrumentation — all optional; older backends omit them. */
+  mode?: string | null
+  tick_hz?: number | null
+  tick_ms?: number | null
+  decoder?: Record<string, number> | null
+  warnings?: string[]
 }
 export type SourceMode = 'auto' | 'live' | 'mock'
 export type ConnectionState = 'mock' | 'connected' | 'connecting' | 'connectome-only'
@@ -40,6 +47,10 @@ export interface TrainingInfo {
 }
 export interface TickPayload {
   tick: number
+  /** Optional Phase 1 fields; absent on older backends. */
+  seq?: number
+  serverTimeMs?: number
+  decoder?: Record<string, number>
   fly: { pos: Vec3; vel: Vec3; rot: Vec3; wing_speed: number }
   sensory: Sensory; motor: Motor; state: FlightState; llm: LlmInfo
   training?: TrainingInfo
@@ -61,6 +72,30 @@ export const simRef = {
   episodeTime: 0,
   generationSeed: 100,
 }
+/** Backend tick poses awaiting interpolation (Phase 1). */
+export const poseBuffer = new PoseBuffer()
+export const serverClock = new ServerClockMapper()
+
+/**
+ * The single visual pose, recomputed once per frame by PoseDriver
+ * (interpolated backend pose, or the direct 60 Hz browser-sim pose in
+ * mock mode). FlyModel, CameraRig and Sightlines all read this — never
+ * the raw tick pose — so model and camera can no longer disagree.
+ */
+export const visualPoseRef = {
+  pos: [0, 1.6, 6] as Vec3,
+  vel: [0, 0, -1] as Vec3,
+  heading: 0.3, pitch: 0, roll: 0,
+  quat: quatFromPose(0.3, 0, 0) as Quat,
+  wingSpeed: 1,
+  landed: false,
+  mode: 'direct' as PoseSampleMode | 'direct',
+  bufferDepth: 0,
+  tickAgeMs: 0,
+  seq: null as number | null,
+  snapCounter: 0,
+}
+
 export const trainingRef: TrainingInfo = {
   enabled: false, speed: 1, episode: 1, generation: 0,
   reward: 0, bestFitness: 0, meanFitness: 0, successRate: 0, history: [],
@@ -112,6 +147,9 @@ interface SimStore {
   health: BackendHealth | null
   lightOn: boolean; threatActive: boolean; placement: PlacementMode
   showRays: boolean; toggleRays: () => void
+  showDevMeter: boolean; toggleDevMeter: () => void
+  backendMode: string | null
+  decoder: Record<string, number> | null
   training: TrainingInfo
   setTelemetry: (p: TickPayload) => void
   setConnection: (c: ConnectionState) => void
@@ -134,6 +172,13 @@ const initialLlm: LlmInfo = {
   latency_ms: 0, provenance: 'none',
 }
 
+/** ?dev=1 or ?fps=1 opens the fps/frame-time meter on load. */
+function devMeterFromUrl(): boolean {
+  if (typeof window === 'undefined') return false
+  const q = new URLSearchParams(window.location.search)
+  return q.get('dev') === '1' || q.get('fps') === '1'
+}
+
 export const useSimStore = create<SimStore>((set, get) => ({
   tick: 0, state: 'CRUISING',
   sensory: simRef.sim.sensory, motor: simRef.sim.motor, llm: initialLlm,
@@ -142,6 +187,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
   paused: false, cameraMode: 'chase', connection: 'connecting',
   source: 'auto', controlMode: 'connectome_rate', pathways: null, health: null,
   lightOn: true, threatActive: false, placement: 'none', showRays: true,
+  showDevMeter: devMeterFromUrl(),
+  backendMode: null, decoder: null,
   training: { ...trainingRef },
   setTelemetry: (p) => set(s => {
     // Dedupe: state flapping (AVOIDING↔FORAGING) used to spam the log.
@@ -154,6 +201,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
       : s.events
     return {
       tick: p.tick, state: p.state, sensory: p.sensory, motor: p.motor, llm: p.llm, events,
+      backendMode: p.mode ?? s.backendMode,
+      decoder: p.decoder ?? s.decoder,
       training: p.training ? { ...p.training, history: [...p.training.history] } : s.training,
       pathways: p.pathways ?? s.pathways,
       ...(p.world ? {
@@ -166,9 +215,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
   setSource: (source) => set({ source }),
   setControlMode: (controlMode) => {
     sendMut({ type: 'set_mode', mode: controlMode }); set({ controlMode }) },
-  setHealth: (health) => set({ health }),
+  setHealth: (health) => set(s => ({
+    health,
+    backendMode: health?.mode ?? s.backendMode,
+    decoder: health?.decoder ?? s.decoder,
+  })),
   setPlacement: (placement) => set({ placement }),
   toggleRays: () => set(s => ({ showRays: !s.showRays })),
+  toggleDevMeter: () => set(s => ({ showDevMeter: !s.showDevMeter })),
   placeAt: (point) => {
     const mode = get().placement
     if (mode === 'none') return
@@ -224,6 +278,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
     sendMut({ type: 'pause', paused }); set({ paused }) },
   resetFly: () => {
     sendMut({ type: 'reset' })
+    poseBuffer.clear()
+    serverClock.reset()
     simRef.sim = createSim(11 + Math.floor(Math.random() * 1000))
     simRef.threatUntil = 0
     simRef.episodeTime = 0

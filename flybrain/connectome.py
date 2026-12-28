@@ -376,7 +376,8 @@ class SimResult:
 
 def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
              decay=0.35, gain=1.6, clamp_input=True,
-             excitatory_gain=1.0, inhibitory_gain=1.0) -> SimResult:
+             excitatory_gain=1.0, inhibitory_gain=1.0,
+             initial=None) -> SimResult:
     """Discrete leaky propagation with separate E/I gains.
 
     a' = decay*a + (1-decay)*tanh(gain * (E/I-weighted W a) + input)
@@ -386,6 +387,12 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
     so signals cannot run away; diagnostics report how close to saturation
     (|a|>0.95) the network actually got, per the fidelity requirement.
     Sensory input is injected every step (sustained stimulus).
+
+    ``initial`` carries the activation vector across calls (Phase 1
+    persistent state): the live bridge passes the previous tick's
+    ``sim.final`` so the network integrates instead of restarting from
+    a=0 every tick. ``None`` (default) is the original stateless start.
+    The vector is copied, never mutated, and must match ``conn.n``.
     """
     if steps < 1: raise ValueError("steps>=1")
     if not 0.0 <= decay < 1.0: raise ValueError("decay must be in [0,1)")
@@ -395,7 +402,16 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
     for nid, v in sensory.items():
         if nid not in conn.index: raise KeyError(f"unknown sensory neuron {nid}")
         inp[conn.index[nid]] = max(0.0, min(1.0, float(v))) if clamp_input else float(v)
-    a = [0.0] * conn.n; hist = []
+    if initial is None:
+        a = [0.0] * conn.n
+    else:
+        if len(initial) != conn.n:
+            raise ValueError(
+                f"initial activation length {len(initial)} != neurons {conn.n}")
+        a = [float(v) for v in initial]
+        if not all(math.isfinite(v) for v in a):
+            raise ValueError("initial activation contains non-finite values")
+    hist = []
     sat_history = []
     for _ in range(steps):
         nxt = [0.0] * conn.n
@@ -418,7 +434,8 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
     }
     params = {"steps": steps, "decay": decay, "gain": gain,
               "excitatory_gain": excitatory_gain,
-              "inhibitory_gain": inhibitory_gain}
+              "inhibitory_gain": inhibitory_gain,
+              "persistent_initial": initial is not None}
     return SimResult(hist, a, params=params, diagnostics=diagnostics)
 
 

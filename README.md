@@ -49,15 +49,41 @@ python3 -m flybrain.server --no-llm   # connectome-only, LLM reported offline
 cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
 ```
 - `GET /health` — connectome stats, sign counts, channel coverage, Ollama
-  availability, `llm_status: connected | connectome-only`.
+  availability, `llm_status: connected | connectome-only`, plus
+  (Phase 0) `server_time` (wall + monotonic), measured `tick_ms`
+  {last, avg, max over a rolling 180-tick window, budget 55.6 ms,
+  over-budget count}, `load_warnings` (unreachable motor neurons,
+  missing modalities, loader warnings — surfaced, not hidden),
+  `decoder_filter` constants and `persistent_state` configuration.
 - `WS /ws` — bidirectional: server streams ticks at ~18 Hz (fly pose,
-  sensory, decoder motor, raw motor readout, real top-pathway edges);
-  browser sends `place_food / place_obstacle / spawn_threat / set_light /
+  sensory, decoder motor, raw motor readout, real top-pathway edges).
+  Each payload carries a per-session monotonic `seq` (never resets,
+  even on world reset), `server_time` {wall_unix, monotonic_s} for
+  client interpolation, measured `tick_ms` compute, filtered
+  `commands` plus unfiltered `commands_raw`, and `brain_state`
+  (persistent state carried or not, steps/tick). Browser sends
+  `place_food / place_obstacle / spawn_threat / set_light /
   run_scenario / explain / set_mode / pause / reset` mutations.
+- Persistent connectome state (Phase 1): rate mode carries the
+  activation vector across ticks at 4 steps/tick (was 12 steps from
+  a=0 every tick); spiking mode carries membrane + refractory +
+  previous-spike state at 20 steps/tick (was 60 from reset). State
+  resets on `reset` and on mode change. Decoded commands pass an
+  interface low-pass (EMA, tau turn 0.14 s / thrust+climb 0.12 s /
+  escape 0.045 s) with deadband applied AFTER smoothing (turn 0.004,
+  thrust/climb 0.005, escape 0.004) so weak directional cues
+  accumulate in the filter state instead of being clipped raw. This
+  is actuator filtering, not biology and not decoder calibration;
+  constants ride /health + every payload and must be revalidated
+  against raw motor values after any Phase 2 gain change. Collision
+  push-out is spread over 3 ticks plus a capped decaying velocity
+  impulse instead of a one-tick positional teleport.
 - The connectome steers: bilateral channels
   (`vision_left/center/right`, `looming`, `odor_left/right`) -> graph ->
   `decoder.decode_motor` (`turn = turn_right - turn_left`,
-  `thrust = flight - stop`, `escape = escape_jump`) -> body.
+  `thrust = flight - stop`, `escape = escape_jump`) -> command filter
+  -> body. Steering quality is limited — see the measured sensitivity
+  table below; visible steering is still substantially body physics.
 - LLM is async/event-driven only (scenario, Explain, major transition),
   in a background task; the tick loop never waits on Ollama. Offline =
   "LLM offline — connectome running directly", no fabricated reasoning.
@@ -69,13 +95,43 @@ cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
   synapse counts and preserves E/I balance; `sqrt` compresses counts.
 
 ## FlyWire data (bundled extract + re-extraction)
-`data-flywire/` is the default for both CLI and server. Measured on
-the extract (post-normalised, gain 1.6, 12 steps): silence = all-zero
-motor readout; full looming -> escape_jump (DNp01) ~0.06, flight
-~0.42; bilateral odor -> flight ~0.78, escape ~0.01. Sign counts from
-predicted transmitters: 15,256 excitatory / 7,641 inhibitory /
+`data-flywire/` is the default for both CLI and server. Sign counts
+from predicted transmitters: 15,256 excitatory / 7,641 inhibitory /
 427 modulatory edges. 9 motor neurons are unreachable from the kept
-sensory seeds inside the subcircuit (reported, not hidden).
+sensory seeds inside the subcircuit and mechanosensory / gustatory /
+thermosensory / hygrosensory modalities have no sensory neurons
+(both reported in /health `load_warnings`, not hidden).
+
+### Measured sensitivity (2026-12-28, honest baseline for Phase 2)
+
+Protocol: post-normalised, gain 1.6, channels held constant.
+Stateless = 12 steps from a=0 (pre-Phase-1 behaviour); persistent =
+30 ticks x 4 steps/tick carried activation (live bridge). Cruise
+tonic `vision_center=0.255` is the light-derived drive the world
+injects in cruise. Reproduced by `tests/test_phase01.py`.
+
+| condition | stateless turn / thrust / escape | persistent turn / thrust / escape |
+|---|---|---|
+| silence | +0.000 / 0.000 / 0.000 | +0.000 / 0.000 / 0.000 |
+| cruise tonic | +0.022 / 0.229 / 0.000 | +0.023 / 0.230 / 0.000 |
+| odor left strong (+tonic) | +0.031 / 0.362 / 0.000 | +0.025 / 0.372 / 0.000 |
+| odor right strong (+tonic) | +0.030 / 0.735 / 0.000 | +0.035 / 0.739 / 0.000 |
+| vision left strong (+tonic) | +0.014 / 0.551 / 0.000 | +0.012 / 0.552 / 0.000 |
+| vision right strong (+tonic) | +0.062 / 0.518 / 0.000 | +0.067 / 0.520 / 0.000 |
+| looming full (+tonic) | -0.043 / 0.441 / 0.027 | -0.031 / 0.442 / 0.026 |
+| bilateral odor (+tonic) | +0.039 / 0.776 / 0.000 | +0.038 / 0.774 / 0.000 |
+
+Read this plainly: **turn is side-blind** — odor-left and odor-right
+both produce a small positive (rightward) turn, and persistence does
+not fix it (it settles into the same symmetrical attractor; at 200
+ticks the values are unchanged to 3 decimals). Odor thrust is
+strongly asymmetric (right 0.74 vs left 0.37, extraction imbalance).
+Looming escape is ~0.026 with tonic drive (~0.061 for looming alone,
+no tonic). Fixing lateralisation is Phase 2 decoder calibration;
+nothing in Phase 0/1 claims otherwise. In spiking mode the 20-step
+readout window is coarse: over a measured 360-tick cruise run the
+raw turn and escape readouts were 0.0000 throughout while thrust
+varied (mean 0.35).
 
 Re-extract or change the subcircuit size:
 ```bash
@@ -92,8 +148,17 @@ python3 tools/extract_flywire.py \
 The extractor is deterministic, refuses to invent unmatched seeds,
 prunes isolated neurons, and writes `provenance.json` with input
 checksums and selection counts. Server ticks use the scipy CSR path
-(`requirements-server.txt`); pure-Python fallback is ~40 ms/tick on
-this graph vs ~1 ms vectorised.
+(`requirements-server.txt`) when present. Measured tick compute
+(VM, 2026-12-28; re-measure on the target laptop via /health
+`tick_ms`): rate-mode session tick mean 5.2 ms with scipy (pathways
+payload dominates; pure-Python simulate alone is 13.4 ms median at
+4 steps/tick vs 38.8 ms at the old stateless 12); spiking session
+tick mean 12.4 ms at 20 persistent steps (was ~120 ms mean at 60
+stateless steps — over the 55.6 ms budget). Command-filter noise,
+same runs: white-noise input variance ratio filtered/raw ~0.20;
+live rate run mean |delta turn| 0.00060 raw -> 0.00046 filtered
+(variance is dominated by real signal change, so the live reduction
+is modest); spiking thrust mean |delta| 0.0288 -> 0.0093.
 
 ## Layout
 - `flybrain/connectome.py` — CSR sparse graph, streaming CSV/JSON loaders with
@@ -116,7 +181,14 @@ this graph vs ~1 ms vectorised.
 - `flybrain/runlog.py` — JSONL run artifacts with deterministic fingerprint,
   CSV step-by-step activation traces
 - `flybrain/cli.py` — command-line UI
-- `data/` — synthetic sample (labelled); `tests/` — 38 unit tests
+- `flybrain/decoder.py` — opponent-difference motor decoder +
+  `CommandFilter` interface low-pass/deadband (constants exposed)
+- `flybrain/world.py` — server-side world sensing + body integration
+  (collision correction spread over ticks + impulse)
+- `flybrain/server.py` — FastAPI bridge, persistent session state,
+  tick instrumentation (`TickStats`, `health_payload`)
+- `flybrain/fast.py` — optional scipy CSR rate simulation
+- `data/` — synthetic sample (labelled); `tests/` — 82 unit tests
 - `pyproject.toml` / `requirements.txt` — package metadata; stdlib only
 
 ## Sign / neurotransmitter semantics
@@ -149,8 +221,8 @@ min 280px), solid lab panels, 1px borders, monospace telemetry, no
 glassmorphism/blur.
 
 **Open outdoor world** (replaces the indoor box): rolling meadow terrain
-with vertex-colour grass, gradient sky dome, fog, sun + shadows, 1,400
-instanced grass tufts + 260 instanced blooms, swaying bushes/trees/flowers,
+with vertex-colour grass, gradient sky dome, fog, sun + shadows, 800
+instanced grass tufts + 140 instanced blooms, swaying bushes/trees/flowers,
 drifting pollen, fence posts, rocks, branches. Click terrain (Place
 Food / Place Obstacle / Place Threat modes) to drop fruit-slice food with a
 wind-drifted odor plume, natural obstacles, or a looming predator swoop

@@ -15,7 +15,13 @@ _CSR_CACHE: dict = {}
 
 
 def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
-                  gain=1.6, excitatory_gain=1.0, inhibitory_gain=1.0) -> SimResult:
+                  gain=1.6, excitatory_gain=1.0, inhibitory_gain=1.0,
+                  initial=None) -> SimResult:
+    """Vectorised twin of connectome.simulate, incl. ``initial`` carry.
+
+    ``initial`` is the previous call's activation vector (Phase 1
+    persistent state); ``None`` starts from a=0 exactly as before.
+    """
     try:
         import numpy as np
         from scipy import sparse
@@ -46,7 +52,15 @@ def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
         if nid not in conn.index:
             raise KeyError(f"unknown sensory neuron {nid}")
         inp[conn.index[nid]] = max(0.0, min(1.0, float(v)))
-    a = np.zeros(conn.n)
+    if initial is None:
+        a = np.zeros(conn.n)
+    else:
+        a = np.asarray(initial, dtype=float).copy()
+        if a.shape != (conn.n,):
+            raise ValueError(
+                f"initial activation shape {a.shape} != ({conn.n},)")
+        if not np.all(np.isfinite(a)):
+            raise ValueError("initial activation contains non-finite values")
     hist, sat = [], []
     for _ in range(steps):
         a = decay * a + (1 - decay) * np.tanh(gain * (inp + W @ a))
@@ -62,5 +76,6 @@ def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
     }
     params = {"steps": steps, "decay": decay, "gain": gain,
               "excitatory_gain": excitatory_gain,
-              "inhibitory_gain": inhibitory_gain}
+              "inhibitory_gain": inhibitory_gain,
+              "persistent_initial": initial is not None}
     return SimResult(hist, a.tolist(), params=params, diagnostics=diagnostics)

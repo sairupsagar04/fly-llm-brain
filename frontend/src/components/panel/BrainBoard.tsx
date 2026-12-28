@@ -29,6 +29,8 @@ export default function BrainBoard() {
   const events = useSimStore(s => s.events), connection = useSimStore(s => s.connection)
   const sensory = useSimStore(s => s.sensory), training = useSimStore(s => s.training)
   const health = useSimStore(s => s.health)
+  const backendMode = useSimStore(s => s.backendMode)
+  const decoder = useSimStore(s => s.decoder)
   const controlMode = useSimStore(s => s.controlMode)
   const [scenario, setScenario] = useState('')
   const live = connection === 'connected' || connection === 'connectome-only'
@@ -69,9 +71,34 @@ export default function BrainBoard() {
         </div>
         <p className="ledger-note">
           mode <b>{controlMode}</b>
+          {backendMode && backendMode !== controlMode && <> · backend <b>{backendMode}</b></>}
           {health?.connectome && <> · {health.connectome.neurons} neurons / {health.connectome.edges} edges
             · {health.connectome.source_label}</>}
         </p>
+        {(health?.tick_ms != null || health?.ollama.model || health?.ollama.host) && (
+          <p className="ledger-note break-anywhere">
+            {health?.tick_ms != null && (
+              <>tick {health.tick_ms.toFixed(1)}ms
+                {health.tick_hz ? ` @ ${health.tick_hz}Hz` : ''} · </>)}
+            {health?.ollama.model && <>llm {health.ollama.model}</>}
+            {health?.ollama.host && <> @ {health.ollama.host}</>}
+          </p>
+        )}
+        {decoder && Object.keys(decoder).length > 0 && (
+          <p className="ledger-note break-anywhere">
+            decoder{' '}
+            {Object.entries(decoder).slice(0, 8)
+              .map(([k, v]) => `${k}=${Number(v.toPrecision(3))}`).join(' · ')}
+            {Object.keys(decoder).length > 8 &&
+              ` · +${Object.keys(decoder).length - 8} more`}
+          </p>
+        )}
+        {health?.warnings && health.warnings.length > 0 && (
+          <p className="ledger-warn break-anywhere">
+            {health.warnings.slice(0, 3).join(' · ')}
+            {health.warnings.length > 3 && ` · +${health.warnings.length - 3} more`}
+          </p>
+        )}
         {health?.connectome?.attribution && (
           <p className="ledger-note">
             Brain data: {health.connectome.attribution} ·{' '}
@@ -118,7 +145,9 @@ export default function BrainBoard() {
         </div>
       </Section>
 
-      <Section title={<>LLM {llm.status === 'ok' ? `(${health?.ollama.model ?? 'ollama'})` : ''}</>}>
+      <Section title={<>LLM {llm.status === 'ok'
+        ? `(${health?.ollama.model ?? 'ollama'}${health?.ollama.host ? ` @ ${health.ollama.host}` : ''})`
+        : ''}</>}>
         {llm.status === 'offline' ? (
           <Notice>LLM offline — connectome running directly</Notice>
         ) : llm.status === 'pending' ? (

@@ -7,12 +7,12 @@ from .connectome import (CHANNELS, Connectome, Neuron, channel_coverage,
                          load_connectome, parse_sign, sensory_from_channels,
                          simulate, sensory_from_modalities,
                          transmitter_sign, validate_connectome)
-from .decoder import decode_motor, pathways_payload
+from .decoder import CommandFilter, decode_motor, filter_info, pathways_payload
 from .model_compare import EDGE_CASES, compare_models
 from .pipeline import run_scenario, RunResult
 from .runlog import append_run_log, run_fingerprint, write_trace_csv
 from .schema import SENSORY_SCHEMA, SensoryReading, parse_sensory_schema
-from .spiking import SpikeResult, simulate_spiking
+from .spiking import SpikeResult, SpikeState, simulate_spiking
 from .translator import ReadoutTranslator, ScenarioTranslator
 from .viz import viz_data, viz_html, write_viz_html, write_viz_json
 __all__ = ["Connectome", "Neuron", "load_connectome", "simulate",
@@ -26,4 +26,4 @@ __all__ = ["Connectome", "Neuron", "load_connectome", "simulate",
            "EDGE_CASES", "load_config", "load_presets", "append_run_log",
            "run_fingerprint", "write_trace_csv", "CHANNELS",
            "channel_coverage", "sensory_from_channels", "decode_motor",
-           "pathways_payload"]
+           "pathways_payload", "CommandFilter", "filter_info", "SpikeState"]

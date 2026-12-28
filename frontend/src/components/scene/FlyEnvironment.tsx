@@ -3,7 +3,12 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import FlyModel from './FlyModel'
-import { simRef, trainingRef, useSimStore, type TickPayload, type Vec3 } from '../../store/useSimStore'
+import {
+  poseBuffer, simRef, trainingRef, useSimStore, visualPoseRef,
+  type TickPayload, type Vec3,
+} from '../../store/useSimStore'
+import { quatFromPose } from '../../sim/poseBuffer'
+import { CameraBranchHysteresis, snapToShadowTexel } from '../../sim/cameraHysteresis'
 import {
   RAY_OFFSETS, RAY_RANGE, castVisionRays, clearCameraPosition, createSim,
   mulberry32, stepSim, terrainHeight,
@@ -107,7 +112,61 @@ function MockEngine() {
       }
       s.setTelemetry(payload)
     }
-  })
+  }, -3)
+  return null
+}
+
+/**
+ * Computes the single visual pose once per frame, before every
+ * consumer (priority -2; MockEngine steps at -3, model/camera at 0).
+ * Backend driving → interpolation buffer sampled ~100 ms behind real
+ * time. Browser fallback → direct sim pose (already 60 Hz, no
+ * staircase to fix, no added latency). Paused → freeze the visual
+ * pose exactly where it is. A >4 m jump in either path counts as a
+ * snap so the camera re-anchors instead of gliding.
+ */
+function PoseDriver() {
+  const prevPos = useRef<Vec3 | null>(null)
+  useFrame(() => {
+    const s = useSimStore.getState()
+    if (s.paused) return
+    const v = visualPoseRef
+    const backendDriving =
+      (s.connection === 'connected' || s.connection === 'connectome-only') &&
+      poseBuffer.depth > 0
+    if (backendDriving) {
+      const pose = poseBuffer.sampleAt(performance.now())
+      if (pose) {
+        v.pos = pose.pos; v.vel = pose.vel
+        v.heading = pose.heading; v.pitch = pose.pitch; v.roll = pose.roll
+        v.quat = pose.quat; v.wingSpeed = pose.wingSpeed
+        v.mode = pose.mode
+        v.tickAgeMs = Math.max(0, pose.targetAgeMs + 100)
+      }
+      v.bufferDepth = poseBuffer.depth
+      v.seq = poseBuffer.lastSeq
+      v.landed = simRef.sim.landed
+      if (poseBuffer.snapCounter !== v.snapCounter) {
+        v.snapCounter = poseBuffer.snapCounter
+        prevPos.current = [...v.pos] as Vec3
+      }
+    } else {
+      const st = simRef.sim
+      v.pos = [...st.pos] as Vec3; v.vel = [...st.vel] as Vec3
+      v.heading = st.heading; v.pitch = st.pitch; v.roll = st.roll
+      v.quat = quatFromPose(st.heading, st.pitch, st.roll)
+      v.wingSpeed = st.wing_speed; v.landed = st.landed
+      v.mode = 'direct'; v.bufferDepth = 0; v.tickAgeMs = 0; v.seq = null
+      if (prevPos.current) {
+        const jump = Math.hypot(
+          v.pos[0] - prevPos.current[0],
+          v.pos[1] - prevPos.current[1],
+          v.pos[2] - prevPos.current[2])
+        if (jump > 4) v.snapCounter += 1
+      }
+      prevPos.current = [...v.pos] as Vec3
+    }
+  }, -2)
   return null
 }
 
@@ -118,11 +177,22 @@ function CameraRig() {
   const look = useRef(new THREE.Vector3(0, 1.6, 0))
   const camHeading = useRef(0.3)
   const init = useRef(false)
+  const hysteresis = useRef(new CameraBranchHysteresis())
+  const seenSnap = useRef(visualPoseRef.snapCounter)
   useFrame((_, rawDt) => {
     if (mode === 'orbit') return
     const dt = Math.min(rawDt, 1 / 30) // frame hitch must not snap the camera
-    const st = simRef.sim
+    // Camera follows the interpolated visual pose — the same pose the
+    // model renders — never the raw stepped tick pose.
+    const st = visualPoseRef
     const p = new THREE.Vector3(...st.pos)
+    if (st.snapCounter !== seenSnap.current) {
+      // Reset/teleport: re-anchor instantly, do not glide across.
+      seenSnap.current = st.snapCounter
+      init.current = false
+      hysteresis.current.reset()
+      camHeading.current = st.heading
+    }
     // camera heading follows the fly lazily (shortest-arc), so saccades
     // and avoidance banks do not whip the whole world around
     let dh = st.heading - camHeading.current
@@ -135,8 +205,12 @@ function CameraRig() {
         Math.cos(h) * 6.8 + Math.sin(h) * 1.0)
       const desired = p.clone().add(back)
       desired.y = Math.max(desired.y, terrainHeight(desired.x, desired.z) + 1.15)
-      const clear = clearCameraPosition(st.pos, [desired.x, desired.y, desired.z],
+      const clearRaw = clearCameraPosition(st.pos, [desired.x, desired.y, desired.z],
         useSimStore.getState().obstacles)
+      // Branch hysteresis: stop-short vs lift-over must not flip
+      // frame-to-frame near an obstacle boundary.
+      const clear = hysteresis.current.update(
+        st.pos, [desired.x, desired.y, desired.z], clearRaw)
       v.current.set(clear[0], Math.max(clear[1], terrainHeight(clear[0], clear[2]) + 1.0), clear[2])
       if (!init.current) { camera.position.copy(v.current); look.current.copy(p); init.current = true }
       camera.position.lerp(v.current, 1 - Math.exp(-2.9 * dt))
@@ -440,7 +514,7 @@ function ThreatMesh() {
     const t = clock.elapsedTime
     const p = simRef.threatFrom
     ref.current.position.set(p[0], p[1] + Math.sin(t * 9) * 0.06, p[2])
-    const st = simRef.sim
+    const st = visualPoseRef
     ref.current.lookAt(st.pos[0], st.pos[1], st.pos[2])
     shadow.current.position.set(p[0], terrainHeight(p[0], p[2]) + 0.03, p[2])
   })
@@ -490,13 +564,14 @@ function Sightlines() {
   const clear = useMemo(() => new THREE.Color('#35c4dc'), [])
   const hit = useMemo(() => new THREE.Color('#e8a33d'), [])
   useFrame(() => {
-    const st = simRef.sim
+    const st = visualPoseRef
     const pos = geo.attributes.position as THREE.BufferAttribute
     const col = geo.attributes.color as THREE.BufferAttribute
     // backend ticks carry ray_distances; browser fallback senses locally
     const telem = useSimStore.getState().sensory.ray_distances
     const rays = telem.length === 7 ? telem
       : castVisionRays(st.pos, st.heading, useSimStore.getState().obstacles)
+    // (origin/heading are the visual pose, so rays stay glued to the head)
     const ox = st.pos[0] + Math.sin(st.heading) * 0.35
     const oy = st.pos[1] + 0.05
     const oz = st.pos[2] - Math.cos(st.heading) * 0.35
@@ -531,6 +606,52 @@ function Sightlines() {
   </>
 }
 
+const SHADOW_HALF_EXTENT = 16
+const SHADOW_MAP_SIZE = 2048
+
+/**
+ * Directional sun whose shadow camera follows the fly, snapped to
+ * whole shadow-map texels in light space so shadow edges stop
+ * shimmering/crawling. 2048 map over the same 32 m ortho box as
+ * before (was 1024 static at origin).
+ */
+function SunRig({ lightOn }: { lightOn: boolean }) {
+  const light = useRef<THREE.DirectionalLight>(null!)
+  const { scene } = useThree()
+  useEffect(() => {
+    const l = light.current
+    scene.add(l.target)
+    return () => { scene.remove(l.target) }
+  }, [scene])
+  useFrame(() => {
+    const l = light.current
+    if (!l) return
+    const dir: Vec3 = lightOn ? [16, 22, 9] : [-12, 14, -8]
+    const len = Math.hypot(...dir)
+    const unit: Vec3 = [dir[0] / len, dir[1] / len, dir[2] / len]
+    const centre = snapToShadowTexel(
+      visualPoseRef.pos, unit, SHADOW_HALF_EXTENT, SHADOW_MAP_SIZE)
+    l.position.set(
+      centre[0] + unit[0] * 34, centre[1] + unit[1] * 34, centre[2] + unit[2] * 34)
+    l.target.position.set(centre[0], centre[1], centre[2])
+    l.target.updateMatrixWorld()
+  })
+  return (
+    <directionalLight
+      ref={light}
+      intensity={lightOn ? 2.5 : 0.65}
+      castShadow
+      shadow-mapSize={[SHADOW_MAP_SIZE, SHADOW_MAP_SIZE]}
+      shadow-camera-left={-SHADOW_HALF_EXTENT} shadow-camera-right={SHADOW_HALF_EXTENT}
+      shadow-camera-top={SHADOW_HALF_EXTENT} shadow-camera-bottom={-SHADOW_HALF_EXTENT}
+      shadow-camera-near={1}
+      shadow-camera-far={80}
+      shadow-bias={-0.0004}
+      shadow-normalBias={0.02}
+    />
+  )
+}
+
 export default function FlyEnvironment() {
   const obstacles = useSimStore(s => s.obstacles)
   const foods = useSimStore(s => s.foods)
@@ -543,15 +664,7 @@ export default function FlyEnvironment() {
       <Sky />
       <ambientLight intensity={lightOn ? 0.55 : 0.3} />
       <hemisphereLight args={['#bcd9ea', '#5d7a4a', lightOn ? 0.75 : 0.4]} />
-      <directionalLight
-        position={lightOn ? [16, 22, 9] : [-12, 14, -8]}
-        intensity={lightOn ? 2.5 : 0.65}
-        castShadow
-        shadow-mapSize={[1024, 1024]}
-        shadow-camera-left={-16} shadow-camera-right={16}
-        shadow-camera-top={16} shadow-camera-bottom={-16}
-        shadow-camera-far={60}
-      />
+      <SunRig lightOn={lightOn} />
       <Terrain />
       <GroundCover />
       <Pollen />
@@ -561,6 +674,7 @@ export default function FlyEnvironment() {
       <FlyModel />
       <Sightlines />
       <MockEngine />
+      <PoseDriver />
       <CameraRig />
     </Canvas>
   )

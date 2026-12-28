@@ -1,0 +1,81 @@
+import { describe, expect, it } from 'vitest'
+import { normalizePayload, parseHealth, pickServerTimeMs } from './api'
+
+const baseTick = {
+  tick: 42,
+  fly: { pos: [1, 2, 3], vel: [0, 0, -1], rot: [0.1, 0.5, -0.05], wing_speed: 1.1 },
+  sensory: { vision_left: 0.1, looming: 0.2, odor: 0.4 },
+  motor: { thrust: 0.5 },
+  llm: { status: 'idle' },
+  state: 'CRUISING',
+  mode: 'connectome_rate',
+}
+
+describe('normalizePayload Phase 0/1 fields (defensive)', () => {
+  it('older backend without seq/timestamp/decoder still parses', () => {
+    const p = normalizePayload(baseTick)!
+    expect(p.tick).toBe(42)
+    expect(p.seq).toBeUndefined()
+    expect(p.serverTimeMs).toBeUndefined()
+    expect(p.decoder).toBeUndefined()
+  })
+
+  it('reads seq + server timestamp + decoder when present', () => {
+    const p = normalizePayload({
+      ...baseTick, seq: 1042, server_time_ms: 1_700_000_000_123,
+      decoder: { alpha: 0.35, deadband: 0.02, label: 'x' },
+    })!
+    expect(p.seq).toBe(1042)
+    expect(p.serverTimeMs).toBe(1_700_000_000_123)
+    expect(p.decoder).toEqual({ alpha: 0.35, deadband: 0.02 })
+  })
+
+  it('accepts alias field names and epoch-seconds timestamps', () => {
+    expect(pickServerTimeMs({ timestamp: 1_700_000_000 })).toBe(1_700_000_000_000)
+    expect(pickServerTimeMs({ ts_ms: 55_000 })).toBe(55_000)
+    expect(pickServerTimeMs({})).toBeUndefined()
+    const p = normalizePayload({ ...baseTick, sequence: 7 })!
+    expect(p.seq).toBe(7)
+  })
+
+  it('rejects malformed ticks', () => {
+    expect(normalizePayload(null)).toBeNull()
+    expect(normalizePayload({ tick: 'x' })).toBeNull()
+  })
+})
+
+describe('parseHealth Phase 0 fields (defensive)', () => {
+  it('older health payload: new fields null/empty, nothing crashes', () => {
+    const h = parseHealth({
+      llm_status: 'connected',
+      connectome: { source_label: 'FlyWire', neurons: 1447, edges: 23324 },
+      ollama: { available: true, model: 'qwen2.5-coder:3b' },
+    })
+    expect(h.tick_ms).toBeNull()
+    expect(h.decoder).toBeNull()
+    expect(h.ollama.host).toBeNull()
+    expect(h.warnings).toEqual([])
+  })
+
+  it('new health payload: tick_ms, decoder, host, mode, warnings', () => {
+    const h = parseHealth({
+      llm_status: 'connected', mode: 'connectome_rate', tick_hz: 18,
+      tick_ms: 1.34,
+      decoder: { lowpass_alpha: 0.3, deadband: 0.015 },
+      ollama: { available: true, model: 'qwen2.5-coder:3b', host: 'http://localhost:11434' },
+      warnings: ['9 unreachable motor neurons', 42],
+    })
+    expect(h.tick_ms).toBeCloseTo(1.34)
+    expect(h.tick_hz).toBe(18)
+    expect(h.mode).toBe('connectome_rate')
+    expect(h.decoder).toEqual({ lowpass_alpha: 0.3, deadband: 0.015 })
+    expect(h.ollama.host).toBe('http://localhost:11434')
+    expect(h.warnings).toEqual(['9 unreachable motor neurons'])
+  })
+
+  it('garbage health payload degrades to connectome-only defaults', () => {
+    const h = parseHealth(undefined)
+    expect(h.llm_status).toBe('connectome-only')
+    expect(h.ollama.available).toBe(false)
+  })
+})
