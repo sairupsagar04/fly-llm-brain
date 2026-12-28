@@ -4,16 +4,20 @@ import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import FlyModel from './FlyModel'
 import {
-  poseBuffer, simRef, trainingRef, useSimStore, visualPoseRef,
+  currentThreatPos, isBrowserOwnedMode, placementGhostRef, poseBuffer,
+  simRef, trainingRef, useSimStore, visualPoseRef,
   type TickPayload, type Vec3,
 } from '../../store/useSimStore'
 import { quatFromPose } from '../../sim/poseBuffer'
 import { CameraBranchHysteresis, snapToShadowTexel } from '../../sim/cameraHysteresis'
 import {
   RAY_OFFSETS, RAY_RANGE, castVisionRays, clearCameraPosition, createSim,
-  mulberry32, stepSim, terrainHeight,
+  mulberry32, stepSim, swoopThreat, terrainHeight,
   type Env, type LocalControlMode, type Obstacle,
 } from '../../sim/engine'
+import {
+  resolvePlacementPoint, THREAT_SPAWN_HEIGHT,
+} from '../../sim/placement'
 import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
 
 const EPISODE_SECONDS = 26
@@ -22,10 +26,15 @@ function MockEngine() {
   const acc = useRef(0), tick = useRef(0)
   useFrame((_, rawDt) => {
     const s = useSimStore.getState()
-    // Browser fallback runs only when backend is not driving. In
-    // connectome modes with no backend, fall back to reflex baseline
-    // and label it (BrainBoard shows mode + offline badge).
-    if (s.paused || s.connection === 'connected' || s.connection === 'connectome-only') return
+    // Browser-owned modes (reflex / evolved MLP) run the local engine
+    // even when the backend is connected — standing down for a backend
+    // that is not steering them was the flatline bug. Connectome modes
+    // stand down only while the backend is actually driving; with no
+    // backend they fall back locally (hybrid) and the board labels it.
+    const backendDriving =
+      (s.connection === 'connected' || s.connection === 'connectome-only') &&
+      !isBrowserOwnedMode(s.controlMode)
+    if (s.paused || backendDriving) return
     const localMode: LocalControlMode =
       s.controlMode === 'evolved_mlp' ? 'evolved_mlp'
       : s.controlMode === 'reflex_baseline' ? 'reflex_baseline' : 'hybrid'
@@ -40,13 +49,12 @@ function MockEngine() {
       const st = simRef.sim
       const threatActive = st.time < simRef.threatUntil
       if (threatActive) {
-        // predator swoop: ease from entry point toward target, then hold
-        const k = Math.min(1, dt * 2.2)
-        for (let i = 0; i < 3; i++) {
-          simRef.threatFrom[i] += (simRef.threatPos[i] - simRef.threatFrom[i]) * k
-        }
+        // Predator swoop toward the target, then hold. The env senses
+        // the CURRENT swoop position — the same point ThreatMesh
+        // renders — so looming tracks the visible threat.
+        simRef.threatFrom = swoopThreat(simRef.threatFrom, simRef.threatPos, dt)
       } else if (s.threatActive) {
-        useSimStore.setState({ threatActive: false })
+        useSimStore.setState({ threatActive: false, threatPos: null })
       }
       const env: Env = {
         obstacles: s.obstacles, foods: s.foods,
@@ -109,8 +117,9 @@ function MockEngine() {
           provenance: 'none',
         },
         training: { ...trainingRef },
+        mode: s.controlMode,
       }
-      s.setTelemetry(payload)
+      s.setTelemetry(payload, 'local')
     }
   }, -3)
   return null
@@ -131,8 +140,11 @@ function PoseDriver() {
     const s = useSimStore.getState()
     if (s.paused) return
     const v = visualPoseRef
+    // Browser-owned modes render the direct local pose even when the
+    // backend is connected (its ticks are meta-only there).
     const backendDriving =
       (s.connection === 'connected' || s.connection === 'connectome-only') &&
+      !isBrowserOwnedMode(s.controlMode) &&
       poseBuffer.depth > 0
     if (backendDriving) {
       const pose = poseBuffer.sampleAt(performance.now())
@@ -274,17 +286,127 @@ function Terrain() {
     g.computeVertexNormals()
     return g
   }, [])
+  // Ghost preview: pointer-move writes the resolved ground point to a
+  // ref (never React state — no HUD re-render per move). The ghost
+  // mesh and placeAt share resolvePlacementPoint, so the ring is
+  // exactly where the object lands, edge clamp included.
+  const onPointerMove = (e: ThreeEvent<PointerEvent>) => {
+    if (useSimStore.getState().placement === 'none') {
+      placementGhostRef.point = null
+      return
+    }
+    placementGhostRef.point = resolvePlacementPoint([e.point.x, e.point.y, e.point.z])
+  }
+  const onPointerOut = () => { placementGhostRef.point = null }
   const onClick = (e: ThreeEvent<MouseEvent>) => {
     if (e.delta > 5) return // was an orbit drag, not a placement click
-    placeAt([e.point.x, e.point.y, e.point.z])
+    if (useSimStore.getState().placement === 'none') return
+    // Place at the ghost point the user is looking at; fall back to
+    // the click raycast only if no move preceded it (touch tap).
+    const point = placementGhostRef.point ?? [e.point.x, e.point.y, e.point.z] as Vec3
+    placeAt(point)
   }
   return (
-    <mesh geometry={geo} receiveShadow onClick={onClick}>
+    <mesh geometry={geo} receiveShadow onClick={onClick}
+      onPointerMove={onPointerMove} onPointerOut={onPointerOut}>
       <meshStandardMaterial vertexColors roughness={1} />
     </mesh>
   )
 }
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v))
+
+/**
+ * Placement ghost: translucent preview at the exact resolved ground
+ * point — food disc, obstacle rock, or threat marker floating
+ * THREAT_SPAWN_HEIGHT above a ground ring with a vertical drop line,
+ * so the spawn height is legible before clicking. Driven entirely by
+ * refs + useFrame (write-on-change visibility); pointer-move never
+ * touches React state. Ring pulse is feedback only and respects
+ * prefers-reduced-motion.
+ */
+function PlacementGhost() {
+  const root = useRef<THREE.Group>(null!)
+  const food = useRef<THREE.Group>(null!)
+  const obstacle = useRef<THREE.Group>(null!)
+  const threat = useRef<THREE.Group>(null!)
+  const ring = useRef<THREE.Mesh>(null!)
+  const reducedMotion = useMemo(
+    () => typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches, [])
+  useFrame(({ clock }) => {
+    const mode = useSimStore.getState().placement
+    const point = placementGhostRef.point
+    const visible = mode !== 'none' && point !== null
+    if (root.current.visible !== visible) root.current.visible = visible
+    if (!visible || !point) return
+    root.current.position.set(point[0], point[1], point[2])
+    if (food.current.visible !== (mode === 'food')) food.current.visible = mode === 'food'
+    if (obstacle.current.visible !== (mode === 'obstacle')) obstacle.current.visible = mode === 'obstacle'
+    if (threat.current.visible !== (mode === 'threat')) threat.current.visible = mode === 'threat'
+    const pulse = reducedMotion ? 1 : 1 + Math.sin(clock.elapsedTime * 5) * 0.06
+    ring.current.scale.set(pulse, pulse, 1)
+    const mat = ring.current.material as THREE.MeshBasicMaterial
+    mat.color.set(mode === 'threat' ? '#e5484d' : mode === 'food' ? '#f2a541' : '#35c4dc')
+  })
+  const ghostMat = (color: string, opacity = 0.45) => (
+    <meshStandardMaterial color={color} transparent opacity={opacity}
+      depthWrite={false} roughness={0.6} />
+  )
+  return (
+    <group ref={root} visible={false}>
+      {/* ground ring at the exact raycast point, snapped to terrain */}
+      <mesh ref={ring} position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={60}>
+        <ringGeometry args={[0.42, 0.55, 40]} />
+        <meshBasicMaterial color="#35c4dc" transparent opacity={0.9}
+          depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+      <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]} renderOrder={60}>
+        <circleGeometry args={[0.07, 16]} />
+        <meshBasicMaterial color="#ffffff" transparent opacity={0.9} depthWrite={false} />
+      </mesh>
+      <group ref={food} visible={false}>
+        <mesh position={[0, 0.18, 0]} renderOrder={59}>
+          <cylinderGeometry args={[0.34, 0.37, 0.14, 18]} />
+          {ghostMat('#e8862e', 0.55)}
+        </mesh>
+        <mesh position={[0, 0.3, 0]} renderOrder={59}>
+          <sphereGeometry args={[0.15, 14, 10]} />
+          {ghostMat('#f6c453', 0.55)}
+        </mesh>
+      </group>
+      <group ref={obstacle} visible={false}>
+        <mesh position={[0, 0.21, 0]} scale={[1, 0.64, 0.85]}
+          rotation={[0.2, 0.6, 0.1]} renderOrder={59}>
+          <dodecahedronGeometry args={[0.55, 0]} />
+          {ghostMat('#8d9291', 0.5)}
+        </mesh>
+      </group>
+      <group ref={threat} visible={false}>
+        {/* vertical drop line: ring → spawn marker */}
+        <mesh position={[0, THREAT_SPAWN_HEIGHT / 2, 0]} renderOrder={59}>
+          <cylinderGeometry args={[0.015, 0.015, THREAT_SPAWN_HEIGHT, 6]} />
+          <meshBasicMaterial color="#e5484d" transparent opacity={0.65} depthWrite={false} />
+        </mesh>
+        <mesh position={[0, THREAT_SPAWN_HEIGHT, 0]} renderOrder={59}>
+          <sphereGeometry args={[0.42, 18, 12]} />
+          {ghostMat('#33302e', 0.55)}
+        </mesh>
+        <mesh position={[0, THREAT_SPAWN_HEIGHT - 0.08, -0.55]}
+          rotation={[-Math.PI / 2.4, 0, 0]} renderOrder={59}>
+          <coneGeometry args={[0.2, 0.55, 12]} />
+          {ghostMat('#c63b32', 0.6)}
+        </mesh>
+        {[-1, 1].map(s => (
+          <mesh key={s} position={[s * 0.85, THREAT_SPAWN_HEIGHT + 0.12, 0.1]}
+            rotation={[0, 0, s * 0.35]} renderOrder={59}>
+            <boxGeometry args={[1.15, 0.05, 0.42]} />
+            {ghostMat('#45413d', 0.5)}
+          </mesh>
+        ))}
+      </group>
+    </group>
+  )
+}
 
 /** Instanced grass tufts + flower heads — one draw call each. */
 function GroundCover() {
@@ -376,15 +498,21 @@ function Pollen() {
   </points>
 }
 
-function ObstacleMesh({ o }: { o: Obstacle }) {
-  const sway = useRef<THREE.Group>(null!)
+/** Wind sway wrapper — only bush/tree/flower mount a useFrame, so a
+ *  meadow full of placed rocks costs no per-frame callbacks. */
+function SwayGroup({ id, position, children }: {
+  id: number; position: Vec3; children: React.ReactNode
+}) {
+  const ref = useRef<THREE.Group>(null!)
   useFrame(({ clock }) => {
-    if (sway.current && (o.kind === 'bush' || o.kind === 'tree' || o.kind === 'flower')) {
-      const t = clock.elapsedTime
-      sway.current.rotation.z = Math.sin(t * 1.1 + o.id) * 0.02
-      sway.current.rotation.x = Math.cos(t * 0.9 + o.id * 1.7) * 0.015
-    }
+    const t = clock.elapsedTime
+    ref.current.rotation.z = Math.sin(t * 1.1 + id) * 0.02
+    ref.current.rotation.x = Math.cos(t * 0.9 + id * 1.7) * 0.015
   })
+  return <group ref={ref} position={position}>{children}</group>
+}
+
+function ObstacleMesh({ o }: { o: Obstacle }) {
   const [x, y, z] = o.pos
   if (o.kind === 'rock') return (
     <mesh position={[x, y + o.height * 0.38, z]} scale={[1, o.height / (o.radius * 1.6), 0.85]}
@@ -406,13 +534,24 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
     </group>
   )
   if (o.kind === 'branch') return (
-    <mesh position={[x, y + 0.14, z]} rotation={[Math.PI / 2.15, 0, o.id * 0.9]} castShadow receiveShadow>
-      <cylinderGeometry args={[0.05, 0.1, 1.9, 7]} />
-      <meshStandardMaterial color="#6b4e33" roughness={0.95} />
-    </mesh>
+    // Fallen log resting ON the terrain: axis horizontal (yaw only),
+    // centre at mean radius height, slight tilt matching the taper
+    // (0.10 → 0.05 over 1.7 m) so both ends touch ground. The old
+    // rotation pitched one end into the air — a floating log.
+    <group position={[x, y, z]} rotation={[0, o.id * 0.9, 0]}>
+      <mesh position={[0, 0.075, 0]} rotation={[0, 0, Math.PI / 2 - 0.029]}
+        castShadow receiveShadow>
+        <cylinderGeometry args={[0.05, 0.1, 1.7, 7]} />
+        <meshStandardMaterial color="#6b4e33" roughness={0.95} />
+      </mesh>
+      <mesh position={[0.35, 0.16, 0.08]} rotation={[0.5, 0, -0.9]} castShadow>
+        <cylinderGeometry args={[0.02, 0.035, 0.55, 6]} />
+        <meshStandardMaterial color="#7a5c3e" roughness={0.95} />
+      </mesh>
+    </group>
   )
   if (o.kind === 'flower') return (
-    <group position={[x, y, z]} ref={sway}>
+    <SwayGroup id={o.id} position={[x, y, z]}>
       <mesh position={[0, o.height / 2, 0]} castShadow>
         <cylinderGeometry args={[0.025, 0.035, o.height, 6]} />
         <meshStandardMaterial color="#3f7038" roughness={0.9} />
@@ -427,10 +566,10 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
         <sphereGeometry args={[0.09, 10, 8]} />
         <meshStandardMaterial color="#7a4a1e" roughness={0.8} />
       </mesh>
-    </group>
+    </SwayGroup>
   )
   if (o.kind === 'bush') return (
-    <group position={[x, y, z]} ref={sway}>
+    <SwayGroup id={o.id} position={[x, y, z]}>
       {[[0, 0.58, 0, 0.72], [0.45, 0.42, 0.22, 0.5], [-0.42, 0.46, -0.18, 0.54], [0.08, 0.88, -0.12, 0.48]].map((b, i) => (
         <mesh key={i} position={[b[0] * o.radius, b[1] * o.height, b[2] * o.radius]}
           scale={[1, 0.85, 1]} castShadow receiveShadow>
@@ -438,7 +577,7 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
           <meshStandardMaterial color={i % 2 ? '#4a7a3e' : '#3c6b34'} roughness={1} flatShading />
         </mesh>
       ))}
-    </group>
+    </SwayGroup>
   )
   // tree
   return (
@@ -447,14 +586,14 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
         <cylinderGeometry args={[o.radius * 0.5, o.radius * 0.85, o.height * 0.72, 8]} />
         <meshStandardMaterial color="#6b4e33" roughness={0.95} />
       </mesh>
-      <group ref={sway} position={[0, o.height * 0.72, 0]}>
+      <SwayGroup id={o.id} position={[0, o.height * 0.72, 0]}>
         {[[0, 0.75, 0, 1.05], [0.65, 0.38, 0.22, 0.75], [-0.6, 0.45, -0.18, 0.8], [0.1, 1.3, -0.15, 0.72]].map((b, i) => (
           <mesh key={i} position={[b[0], b[1], b[2]]} castShadow>
             <icosahedronGeometry args={[b[3], 1]} />
             <meshStandardMaterial color={i % 2 ? '#527f42' : '#406e35'} roughness={1} flatShading />
           </mesh>
         ))}
-      </group>
+      </SwayGroup>
     </group>
   )
 }
@@ -507,38 +646,76 @@ function FoodMesh({ pos, id }: { pos: Vec3; id: number }) {
   )
 }
 
+/**
+ * Predator mesh. Position source is currentThreatPos(): the backend
+ * payload position in live connectome mode (previously it read the
+ * local swoop ref, which never updates live — an invisible threat),
+ * the local swoop position in browser-owned/mock modes. Distinct
+ * silhouette: dark body, red beak, flapping wings, ground shadow
+ * disc + red ring so its XZ is readable from any camera.
+ */
 function ThreatMesh() {
   const ref = useRef<THREE.Group>(null!)
-  const shadow = useRef<THREE.Mesh>(null!)
+  const shadow = useRef<THREE.Group>(null!)
+  const wingL = useRef<THREE.Mesh>(null!)
+  const wingR = useRef<THREE.Mesh>(null!)
   useFrame(({ clock }) => {
     const t = clock.elapsedTime
-    const p = simRef.threatFrom
+    const p = currentThreatPos()
+    if (!p) { ref.current.visible = false; shadow.current.visible = false; return }
+    ref.current.visible = true; shadow.current.visible = true
     ref.current.position.set(p[0], p[1] + Math.sin(t * 9) * 0.06, p[2])
     const st = visualPoseRef
     ref.current.lookAt(st.pos[0], st.pos[1], st.pos[2])
     shadow.current.position.set(p[0], terrainHeight(p[0], p[2]) + 0.03, p[2])
+    const flap = Math.sin(t * 14) * 0.45
+    wingL.current.rotation.z = -0.35 - flap
+    wingR.current.rotation.z = 0.35 + flap
   })
   return <>
     <group ref={ref}>
       <mesh castShadow>
         <sphereGeometry args={[0.42, 20, 14]} />
+        <meshStandardMaterial color="#26221f" roughness={0.55} />
+      </mesh>
+      <mesh position={[0, 0.18, -0.3]} castShadow>
+        <sphereGeometry args={[0.24, 16, 12]} />
         <meshStandardMaterial color="#33302e" roughness={0.6} />
       </mesh>
-      <mesh position={[0, -0.08, -0.55]} rotation={[-Math.PI / 2.4, 0, 0]} castShadow>
-        <coneGeometry args={[0.2, 0.55, 12]} />
-        <meshStandardMaterial color="#c63b32" roughness={0.5} />
+      <mesh position={[0, 0.08, -0.62]} rotation={[-Math.PI / 2.4, 0, 0]} castShadow>
+        <coneGeometry args={[0.17, 0.6, 12]} />
+        <meshStandardMaterial color="#c63b32" roughness={0.45} />
       </mesh>
       {[-1, 1].map(s => (
-        <mesh key={s} position={[s * 0.85, 0.12, 0.1]} rotation={[0, 0, s * 0.35]} castShadow>
-          <boxGeometry args={[1.15, 0.05, 0.42]} />
-          <meshStandardMaterial color="#45413d" roughness={0.7} />
+        <mesh key={s} position={[s * 0.16, 0.26, -0.48]}>
+          <sphereGeometry args={[0.055, 10, 8]} />
+          <meshStandardMaterial color="#e5484d" roughness={0.3} emissive="#7a1418" />
         </mesh>
       ))}
+      <mesh ref={wingL} position={[-0.85, 0.12, 0.1]} castShadow>
+        <boxGeometry args={[1.15, 0.05, 0.42]} />
+        <meshStandardMaterial color="#45413d" roughness={0.7} />
+      </mesh>
+      <mesh ref={wingR} position={[0.85, 0.12, 0.1]} castShadow>
+        <boxGeometry args={[1.15, 0.05, 0.42]} />
+        <meshStandardMaterial color="#45413d" roughness={0.7} />
+      </mesh>
+      <mesh position={[0, 0.02, 0.55]} rotation={[0.35, 0, 0]} castShadow>
+        <boxGeometry args={[0.5, 0.04, 0.55]} />
+        <meshStandardMaterial color="#33302e" roughness={0.7} />
+      </mesh>
     </group>
-    <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]}>
-      <circleGeometry args={[0.85, 24]} />
-      <meshBasicMaterial color="#1c2a1a" transparent opacity={0.32} depthWrite={false} />
-    </mesh>
+    <group ref={shadow}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]}>
+        <circleGeometry args={[0.85, 24]} />
+        <meshBasicMaterial color="#1c2a1a" transparent opacity={0.32} depthWrite={false} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} renderOrder={55}>
+        <ringGeometry args={[0.85, 0.97, 32]} />
+        <meshBasicMaterial color="#e5484d" transparent opacity={0.75}
+          depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+    </group>
   </>
 }
 
@@ -589,8 +766,11 @@ function Sightlines() {
     })
     pos.needsUpdate = true; col.needsUpdate = true
     const tp = threatGeo.attributes.position as THREE.BufferAttribute
+    // Threat line ends at the actual threat position (payload pos in
+    // live mode, local swoop pos otherwise) — same point as the mesh.
+    const threat = currentThreatPos() ?? st.pos
     tp.setXYZ(0, st.pos[0], st.pos[1], st.pos[2])
-    tp.setXYZ(1, simRef.threatFrom[0], simRef.threatFrom[1], simRef.threatFrom[2])
+    tp.setXYZ(1, threat[0], threat[1], threat[2])
     tp.needsUpdate = true
   })
   if (!showRays) return null
@@ -666,10 +846,11 @@ export default function FlyEnvironment() {
       <hemisphereLight args={['#bcd9ea', '#5d7a4a', lightOn ? 0.75 : 0.4]} />
       <SunRig lightOn={lightOn} />
       <Terrain />
+      <PlacementGhost />
       <GroundCover />
       <Pollen />
-      {obstacles.map(o => <ObstacleMesh key={o.id} o={o} />)}
-      {foods.map(f => <FoodMesh key={f.id} id={f.id} pos={f.pos} />)}
+      {obstacles.map((o, i) => <ObstacleMesh key={`${o.id}-${i}`} o={o} />)}
+      {foods.map((f, i) => <FoodMesh key={`${f.id}-${i}`} id={f.id} pos={f.pos} />)}
       {threatActive && <ThreatMesh />}
       <FlyModel />
       <Sightlines />

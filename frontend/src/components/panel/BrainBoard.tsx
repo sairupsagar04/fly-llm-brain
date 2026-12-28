@@ -1,6 +1,8 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
 import { useState } from 'react'
-import { backendRef, useSimStore, type ControlMode } from '../../store/useSimStore'
+import {
+  backendRef, isBrowserOwnedMode, useSimStore, type ControlMode,
+} from '../../store/useSimStore'
 import { Bar, Button, Chip, Notice, Section, Segmented, Stat } from '../../ui/primitives'
 import { tokens } from '../../ui/tokens'
 
@@ -31,6 +33,8 @@ export default function BrainBoard() {
   const health = useSimStore(s => s.health)
   const backendMode = useSimStore(s => s.backendMode)
   const decoder = useSimStore(s => s.decoder)
+  const decoderCalibration = useSimStore(s => s.decoderCalibration)
+  const commandComponents = useSimStore(s => s.commandComponents)
   const controlMode = useSimStore(s => s.controlMode)
   const [scenario, setScenario] = useState('')
   const live = connection === 'connected' || connection === 'connectome-only'
@@ -79,6 +83,12 @@ export default function BrainBoard() {
           {health?.connectome && <> · {health.connectome.neurons} neurons / {health.connectome.edges} edges
             · {health.connectome.source_label}</>}
         </p>
+        {isBrowserOwnedMode(controlMode) && (
+          <p className="ledger-note">
+            browser-owned mode — local {controlMode === 'reflex_baseline' ? 'reflex' : 'evolved MLP'}
+            {' '}engine steering; backend telemetry does not drive pose/sensors here
+          </p>
+        )}
         {(health?.tick_ms != null || health?.ollama.model || health?.ollama.host) && (
           <p className="ledger-note break-anywhere">
             {health?.tick_ms != null && (
@@ -95,6 +105,20 @@ export default function BrainBoard() {
               .map(([k, v]) => `${k}=${Number(v.toPrecision(3))}`).join(' · ')}
             {Object.keys(decoder).length > 8 &&
               ` · +${Object.keys(decoder).length - 8} more`}
+          </p>
+        )}
+        {decoderCalibration && Object.keys(decoderCalibration).length > 0 && (
+          <p className="ledger-note break-anywhere">
+            decoder calibration (interface gain, not biology){' '}
+            {Object.entries(decoderCalibration).slice(0, 8)
+              .map(([k, v]) => `${k}=${Number(v.toPrecision(3))}`).join(' · ')}
+          </p>
+        )}
+        {commandComponents && Object.keys(commandComponents).length > 0 && (
+          <p className="ledger-note break-anywhere">
+            command components{' '}
+            {Object.entries(commandComponents).slice(0, 8)
+              .map(([k, v]) => `${k}=${Number(v.toPrecision(3))}`).join(' · ')}
           </p>
         )}
         {health?.warnings && health.warnings.length > 0 && (

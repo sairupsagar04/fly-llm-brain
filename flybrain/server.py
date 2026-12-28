@@ -32,10 +32,17 @@ Contract:
   previous-spike state. Both reset on ``reset`` and on mode change.
   Decoded commands pass an interface low-pass + output deadband
   (decoder.CommandFilter, labelled not-biology in every payload).
-  Persistence does NOT fix the measured side-blind turn readout --
-  if anything a carried state can settle into the same symmetrical
-  attractor; that is Phase 2 decoder calibration, measured honestly
-  in README.md, not hidden here.
+- Phase 2 population decoder: steering uses the population MEAN per
+  motor action (max-per-action stays as ``motor_raw`` audit), E/I
+  rebalancing inside the sim (inhibitory_gain 0.6 both modes,
+  measured -- decoder.calibration_info), per-action interface gains,
+  and a bilateral-difference interface term labelled
+  ``interface_not_connectome_not_biology``. Every payload splits
+  turn/escape into connectome vs interface components
+  (``command_components``) plus ``decoder_calibration`` constants,
+  ``motor_population`` (+ by-side), world object ``counts`` and a
+  bounded ``events`` log (placements/mode/clear/reset, tick+text).
+  Mutations include ``clear_objects`` (foods/obstacles/threat).
 """
 import argparse, asyncio, os, time
 from collections import deque
@@ -44,13 +51,18 @@ from pathlib import Path
 
 from .connectome import (channel_coverage, load_connectome,
                          sensory_from_channels, simulate)
-from .decoder import CommandFilter, decode_motor, filter_info, pathways_payload
+from .decoder import (EXCITATORY_GAIN, RATE_INHIBITORY_GAIN,
+                      SPIKING_INHIBITORY_GAIN, CommandFilter,
+                      calibration_info, decode_calibrated, filter_info,
+                      pathways_payload)
 from .llm_provider import make_llm_client
 from .spiking import simulate_spiking
 from .translator import ReadoutTranslator, ScenarioTranslator
 from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
-                    COLLISION_IMPULSE_MAX, COLLISION_IMPULSE_TAU_S, Food,
-                    Obstacle, World, channels_from_sensory, sense, step_body)
+                    COLLISION_IMPULSE_MAX, COLLISION_IMPULSE_TAU_S,
+                    PLACED_OBSTACLE_DIMS, Food, Obstacle, World,
+                    channels_from_sensory, sense, step_body,
+                    terrain_height)
 
 ROOT = Path(__file__).resolve().parent.parent
 TICK_HZ = 18
@@ -142,9 +154,10 @@ def persistent_state_info() -> dict:
                     "steps_per_tick": SPIKING_STEPS_PER_TICK,
                     "reset_on": ["reset", "mode_change"],
                     "readout_window": "per_tick_spike_counts"},
-        "note": "Persistence integrates state across ticks; it does not "
-                "calibrate the decoder or fix side-blind turn "
-                "(Phase 2). See README sensitivity table.",
+        "note": "Persistence integrates state across ticks. "
+                "Steering calibration is Phase 2 "
+                "(decoder_calibration); see README sensitivity "
+                "table for before/after measurements.",
     }
 
 
@@ -160,6 +173,7 @@ def health_payload(conn, client, llm_available, normalize="post",
                     else TickStats().snapshot()),
         "load_warnings": warnings,
         "decoder_filter": filter_info(),
+        "decoder_calibration": calibration_info(),
         "persistent_state": persistent_state_info(),
         "collision": {
             "kind": "spread_positional_correction_plus_impulse",
@@ -233,6 +247,16 @@ class Session:
         self._last_llm_at = 0.0
         self._prev_state = "CRUISING"
         self.scenario_channels: dict = {}
+        # Bounded server event log (placements / mode / clear /
+        # reset / light / pause): tick + text, newest last. Rides
+        # every payload so the UI log can show user intent, not
+        # just state transitions (playtest Fix 1/4). Bounded at 50
+        # so a long session cannot grow the payload without limit.
+        self.events: deque = deque(maxlen=50)
+
+    def _log_event(self, kind: str, text: str):
+        self.events.append({"tick": self.world.tick, "type": kind,
+                            "text": text})
 
     def _reset_brain_state(self):
         """Drop carried connectome + filter state (reset / mode change)."""
@@ -242,52 +266,111 @@ class Session:
 
     # ---- mutations (applied only from tick loop) ----
     def apply(self, msg: dict):
+        import math
         t = msg.get("type")
         w = self.world
         pos = msg.get("pos") or [0, 0, 0]
         x, z = float(pos[0]), float(pos[2])
-        from .world import terrain_height
         if t == "place_food":
             w.next_id += 1
             w.foods = (w.foods + [Food(w.next_id,
                         [x, terrain_height(x, z) + 0.32, z])])[-6:]
+            self._log_event("place_food",
+                            f"food placed at ({x:.1f}, {z:.1f})")
         elif t == "place_obstacle":
             kind = str(msg.get("kind", "rock"))
-            dims = {"rock": (0.55, 0.55), "bush": (0.65, 0.9),
-                    "post": (0.11, 1.2), "branch": (0.45, 0.3),
-                    "flower": (0.25, 0.5)}
-            radius, height = dims.get(kind, dims["rock"])
+            if kind not in PLACED_OBSTACLE_DIMS:
+                kind = "rock"
+            # Flight-height dims (world.PLACED_OBSTACLE_DIMS): at the
+            # old branch height 0.3 the vision rays at cruise
+            # altitude never hit a placed obstacle (PROX stayed 0).
+            radius, height = PLACED_OBSTACLE_DIMS[kind]
             w.next_id += 1
-            w.obstacles.append(Obstacle(w.next_id,
-                                 [x, terrain_height(x, z), z], radius, height, kind))
+            w.obstacles.append(Obstacle(
+                w.next_id, [x, terrain_height(x, z), z],
+                radius, height, kind))
+            self._log_event(
+                "place_obstacle",
+                f"{kind} obstacle placed at ({x:.1f}, {z:.1f}) "
+                f"r={radius} h={height}")
         elif t == "remove_obstacle":
-            w.obstacles = w.obstacles[:-1]
+            if w.obstacles:
+                gone = w.obstacles.pop()
+                self._log_event("remove_obstacle",
+                                f"removed {gone.kind} obstacle "
+                                f"#{gone.id}")
+            else:
+                self._log_event("remove_obstacle",
+                                "remove obstacle: none to remove")
+        elif t == "clear_objects":
+            cleared = w.clear_objects()
+            self._log_event(
+                "clear_objects",
+                f"cleared objects: {cleared['foods']} food, "
+                f"{cleared['obstacles']} obstacles, "
+                f"{cleared['threat']} threat")
         elif t == "spawn_threat":
             at = msg.get("pos")
+            clamped = False
             if at:
-                w.threat = [float(at[0]), float(at[1]), float(at[2])]
+                threat = [float(at[0]), float(at[1]), float(at[2])]
+                # A threat placed far away is invisible and its
+                # looming channel stays ~0 (playtest). Pull it to
+                # at most 2.2 m from the fly so it is seen and
+                # looming is strong; the clamp is logged, not silent.
+                d = math.dist(w.pos, threat)
+                if d > 2.2:
+                    f = 2.2 / d
+                    threat = [w.pos[i] + (threat[i] - w.pos[i]) * f
+                              for i in range(3)]
+                    clamped = True
+                w.threat = threat
             else:
-                import math
-                w.threat = [w.pos[0] + math.sin(w.heading) * 2.6,
-                            w.pos[1] + 0.5,
-                            w.pos[2] - math.cos(w.heading) * 2.6]
+                # Default: close and dead ahead (1.7 m, slightly
+                # above) so looming ~0.59 immediately, not the old
+                # 2.6 m / looming 0.37 that decayed unnoticed.
+                w.threat = [w.pos[0] + math.sin(w.heading) * 1.7,
+                            w.pos[1] + 0.35,
+                            w.pos[2] - math.cos(w.heading) * 1.7]
             w.threat_until = w.time + 3.2
+            self._log_event(
+                "spawn_threat",
+                f"threat spawned at ({w.threat[0]:.1f}, "
+                f"{w.threat[1]:.1f}, {w.threat[2]:.1f})"
+                + (" (pulled to 2.2 m for visibility)" if clamped
+                   else ""))
         elif t == "set_light":
             w.light_on = bool(msg.get("on", True))
+            self._log_event("set_light",
+                            f"light {'on' if w.light_on else 'low'}")
         elif t == "pause":
             self.paused = bool(msg.get("paused", True))
+            self._log_event("pause",
+                            "paused" if self.paused else "resumed")
         elif t == "reset":
             keep = (w.obstacles, w.foods, w.light_on)
             self.world = World.fresh()
             self.world.obstacles, self.world.foods, self.world.light_on = keep
             self.scenario_channels = {}
             self._reset_brain_state()  # seq intentionally keeps counting
+            self._log_event("reset",
+                            "fly reset (placed objects kept; "
+                            "clear_objects removes them)")
         elif t == "set_mode":
             mode = str(msg.get("mode", ""))
-            if mode in ("connectome_rate", "connectome_spiking") \
-                    and mode != self.mode:
-                self.mode = mode
-                self._reset_brain_state()
+            if mode in ("connectome_rate", "connectome_spiking"):
+                if mode != self.mode:
+                    self.mode = mode
+                    self._reset_brain_state()
+                    self._log_event("set_mode", f"mode -> {mode}")
+            elif mode:
+                # Browser-owned modes (MLP/reflex): backend mode is
+                # unchanged; log it so UI/backend labels can be
+                # reconciled instead of silently disagreeing.
+                self._log_event(
+                    "set_mode",
+                    f"mode request {mode} is browser-owned; "
+                    f"backend stays {self.mode}")
         elif t in ("run_scenario", "explain"):
             self.trigger_llm(str(msg.get("scenario", "")).strip()
                              or "Explain the fly's current state.")
@@ -357,30 +440,46 @@ class Session:
         # membrane across ticks with fewer steps per tick. First tick
         # after construction/reset/mode-change starts from rest and is
         # labelled state_carried=False in the payload.
+        # E/I balance calibration (Phase 2, decoder.calibration_info):
+        # inhibitory_gain 0.6 in both modes, measured on the extract.
+        # At 1.0 looming inhibits the escape pool and spiking DNp01
+        # never spikes; at 0.6 cruise bias ~0 and escape responds.
         if self.mode == "connectome_spiking":
             state_carried = self._spike_state is not None
-            sim = simulate_spiking(self.conn, inj,
-                                   steps=SPIKING_STEPS_PER_TICK,
-                                   state=self._spike_state)
+            sim = simulate_spiking(
+                self.conn, inj, steps=SPIKING_STEPS_PER_TICK,
+                excitatory_gain=EXCITATORY_GAIN,
+                inhibitory_gain=SPIKING_INHIBITORY_GAIN,
+                state=self._spike_state)
             self._spike_state = sim.state
             steps_per_tick = SPIKING_STEPS_PER_TICK
         else:
             state_carried = self._activation is not None
             try:
                 from .fast import simulate_fast
-                sim = simulate_fast(self.conn, inj,
-                                    steps=RATE_STEPS_PER_TICK,
-                                    initial=self._activation)
+                sim = simulate_fast(
+                    self.conn, inj, steps=RATE_STEPS_PER_TICK,
+                    excitatory_gain=EXCITATORY_GAIN,
+                    inhibitory_gain=RATE_INHIBITORY_GAIN,
+                    initial=self._activation)
             except RuntimeError:
-                sim = simulate(self.conn, inj, steps=RATE_STEPS_PER_TICK,
-                               initial=self._activation)
+                sim = simulate(
+                    self.conn, inj, steps=RATE_STEPS_PER_TICK,
+                    excitatory_gain=EXCITATORY_GAIN,
+                    inhibitory_gain=RATE_INHIBITORY_GAIN,
+                    initial=self._activation)
             self._activation = list(sim.final)
             steps_per_tick = RATE_STEPS_PER_TICK
+        # Population-mean readout steers (Phase 2); max-per-action is
+        # kept as motor_raw audit. decode_calibrated splits every
+        # command into connectome vs labelled interface components.
         motor_raw = sim.motor_readout(self.conn)
+        motor_population = sim.motor_population_readout(self.conn)
+        motor_by_side = sim.motor_population_by_side(self.conn)
         self._last_motor = motor_raw
-        commands_raw = decode_motor(motor_raw)
-        # Interface low-pass + output deadband (not biology, not
-        # calibration); raw commands ride the payload for audit.
+        commands_raw = decode_calibrated(motor_population, channels)
+        # Interface low-pass + output deadband (not biology); raw
+        # (pre-filter, post-calibration) commands ride the payload.
         commands = self._command_filter.update(commands_raw, dt)
         if not self.paused:
             state = step_body(w, commands, sensory, dt)
@@ -410,6 +509,13 @@ class Session:
                       ("left_turn", "right_turn", "thrust", "escape",
                        "climb", "dive", "pitch")},
             "motor_raw": {k: round(v, 4) for k, v in motor_raw.items()},
+            "motor_population": {k: round(v, 4) for k, v
+                                 in motor_population.items()},
+            "motor_population_by_side": {
+                k: round(v, 4) for k, v in motor_by_side.items()},
+            "command_components": commands_raw["components"],
+            "decoder_calibration": calibration_info(),
+            "events": list(self.events),
             "commands": {k: round(commands[k], 4) for k in
                          ("turn", "thrust_signed", "escape", "climb")},
             "commands_raw": {k: round(commands_raw[k], 4) for k in
@@ -434,6 +540,7 @@ class Session:
                 "foods": [{"id": f.id, "pos": f.pos} for f in w.foods],
                 "threat": w.threat if w.time < w.threat_until else None,
                 "light_on": w.light_on,
+                "counts": w.object_counts(),
             },
         }
         # Measured tick compute (sense+sim+decode+body+pathways+

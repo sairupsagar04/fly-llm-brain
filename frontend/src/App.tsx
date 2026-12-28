@@ -5,7 +5,7 @@ import TacticalToolbar from './components/hud/TacticalToolbar'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import {
-  backendRef, poseBuffer, serverClock, simRef, useSimStore,
+  backendRef, isBrowserOwnedMode, poseBuffer, serverClock, simRef, useSimStore,
 } from './store/useSimStore'
 import { createSim } from './sim/engine'
 
@@ -22,6 +22,14 @@ export default function App() {
   useEffect(() => {
     const client = connectBackend(
       p => {
+        // Browser-owned modes (reflex / evolved MLP): the local engine
+        // steers even with the backend connected. Backend ticks are
+        // meta-only there — they must not overwrite the local pose,
+        // pose buffer, or telemetry, or the mode flatlines at zero.
+        if (isBrowserOwnedMode(useSimStore.getState().controlMode)) {
+          useSimStore.getState().setTelemetry(p)
+          return
+        }
         // Raw authoritative pose: logic (placement, threat targeting)
         // only. Rendering reads the interpolated visual pose instead.
         simRef.sim.pos = p.fly.pos
@@ -65,9 +73,9 @@ export default function App() {
   useEffect(() => { clientRef.current?.setSource(source) }, [source])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === '`' && !(e.target instanceof HTMLInputElement)) {
-        useSimStore.getState().toggleDevMeter()
-      }
+      if (e.target instanceof HTMLInputElement) return
+      if (e.key === '`') useSimStore.getState().toggleDevMeter()
+      if (e.key === 'Escape') useSimStore.getState().cancelPlacement()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -80,7 +88,15 @@ export default function App() {
 
   return (
     <main className="fly-app">
-      <section className="scene-frame flex-[8]" aria-label="3D outdoor fly environment">
+      <section className="scene-frame flex-[8]" aria-label="3D outdoor fly environment"
+        onContextMenu={e => {
+          // Right-click cancels an armed placement (hint says so);
+          // otherwise leave the browser menu / orbit pan alone.
+          if (useSimStore.getState().placement !== 'none') {
+            e.preventDefault()
+            useSimStore.getState().cancelPlacement()
+          }
+        }}>
         <Suspense fallback={<div className="loading-meadow">LOADING MEADOW…</div>}>
           <FlyEnvironment />
         </Suspense>
@@ -90,7 +106,13 @@ export default function App() {
           style={{ opacity: threat }} aria-hidden />
         <div className="plate title-plate">
           <span className="plate-name">OPEN MEADOW</span>
-          {placement !== 'none' && <span className="plate-hint">click terrain → {placement}</span>}
+          {placement !== 'none' && (
+            <span className="plate-hint">
+              PLACE {placement.toUpperCase()} — move to preview · click to place
+              {placement === 'threat' ? ' (spawns above the ring)' : ''}
+              {' '}· Esc / right-click cancels
+            </span>
+          )}
         </div>
         <DevMeter />
         <TacticalToolbar />

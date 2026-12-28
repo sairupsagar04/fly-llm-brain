@@ -7,7 +7,8 @@ from .connectome import (CHANNELS, Connectome, Neuron, channel_coverage,
                          load_connectome, parse_sign, sensory_from_channels,
                          simulate, sensory_from_modalities,
                          transmitter_sign, validate_connectome)
-from .decoder import CommandFilter, decode_motor, filter_info, pathways_payload
+from .decoder import (CommandFilter, calibration_info, decode_calibrated,
+                      decode_motor, filter_info, pathways_payload)
 from .model_compare import EDGE_CASES, compare_models
 from .pipeline import run_scenario, RunResult
 from .runlog import append_run_log, run_fingerprint, write_trace_csv
@@ -26,4 +27,5 @@ __all__ = ["Connectome", "Neuron", "load_connectome", "simulate",
            "EDGE_CASES", "load_config", "load_presets", "append_run_log",
            "run_fingerprint", "write_trace_csv", "CHANNELS",
            "channel_coverage", "sensory_from_channels", "decode_motor",
-           "pathways_payload", "CommandFilter", "filter_info", "SpikeState"]
+           "pathways_payload", "CommandFilter", "filter_info", "SpikeState",
+           "decode_calibrated", "calibration_info"]

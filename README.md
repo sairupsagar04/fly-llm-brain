@@ -102,36 +102,78 @@ sensory seeds inside the subcircuit and mechanosensory / gustatory /
 thermosensory / hygrosensory modalities have no sensory neurons
 (both reported in /health `load_warnings`, not hidden).
 
-### Measured sensitivity (2026-12-28, honest baseline for Phase 2)
+### Measured sensitivity (2026-12-28: before / after Fix 1, Phase 2)
 
-Protocol: post-normalised, gain 1.6, channels held constant.
-Stateless = 12 steps from a=0 (pre-Phase-1 behaviour); persistent =
-30 ticks x 4 steps/tick carried activation (live bridge). Cruise
-tonic `vision_center=0.255` is the light-derived drive the world
-injects in cruise. Reproduced by `tests/test_phase01.py`.
+**Before** (max-per-action readout, inhibitory_gain 1.0, persistent
+30 ticks x 4 steps, gain 1.6, cruise tonic `vision_center=0.255`;
+pinned by `tests/test_phase01.py`): cruise turn +0.023 / thrust
+0.230 / escape 0.000 (escape pool mean -0.034); odor-left turn
+**+0.025**, odor-right turn **+0.035** (side-blind, both rightward);
+vision-left turn +0.012, vision-right +0.067 (never turns left);
+looming (world channels: vision 0.8/0.8 + mechanosensory 0.5)
+escape pool mean **-0.072** -- looming *inhibited* escape; pure
+looming escape readout +0.026. Spiking DNp01 never spiked at
+defaults (membrane ~-0.5/-1.4 under looming). Placed obstacles were
+not sensed at all (branch height 0.3 vs vision rays at cruise
+altitude ~1.6 m: PROX 0).
 
-| condition | stateless turn / thrust / escape | persistent turn / thrust / escape |
-|---|---|---|
-| silence | +0.000 / 0.000 / 0.000 | +0.000 / 0.000 / 0.000 |
-| cruise tonic | +0.022 / 0.229 / 0.000 | +0.023 / 0.230 / 0.000 |
-| odor left strong (+tonic) | +0.031 / 0.362 / 0.000 | +0.025 / 0.372 / 0.000 |
-| odor right strong (+tonic) | +0.030 / 0.735 / 0.000 | +0.035 / 0.739 / 0.000 |
-| vision left strong (+tonic) | +0.014 / 0.551 / 0.000 | +0.012 / 0.552 / 0.000 |
-| vision right strong (+tonic) | +0.062 / 0.518 / 0.000 | +0.067 / 0.520 / 0.000 |
-| looming full (+tonic) | -0.043 / 0.441 / 0.027 | -0.031 / 0.442 / 0.026 |
-| bilateral odor (+tonic) | +0.039 / 0.776 / 0.000 | +0.038 / 0.774 / 0.000 |
+**After** (population-mean readout, inhibitory_gain 0.6 in both
+modes, per-action interface gains, bilateral interface term,
+CommandFilter at 18 Hz, same protocol; pinned by
+`tests/test_causality.py`). Turn/escape split into connectome vs
+interface components exactly as every tick payload reports them
+(`command_components`):
 
-Read this plainly: **turn is side-blind** — odor-left and odor-right
-both produce a small positive (rightward) turn, and persistence does
-not fix it (it settles into the same symmetrical attractor; at 200
-ticks the values are unchanged to 3 decimals). Odor thrust is
-strongly asymmetric (right 0.74 vs left 0.37, extraction imbalance).
-Looming escape is ~0.026 with tonic drive (~0.061 for looming alone,
-no tonic). Fixing lateralisation is Phase 2 decoder calibration;
-nothing in Phase 0/1 claims otherwise. In spiking mode the 20-step
-readout window is coarse: over a measured 360-tick cruise run the
-raw turn and escape readouts were 0.0000 throughout while thrust
-varied (mean 0.35).
+| condition | turn (connectome + interface) | thrust | escape (connectome + interface) |
+|---|---|---|---|
+| cruise tonic | **-0.006** (-0.006 + 0.000) | 0.162 | 0.000 (-0.023 + 0.000) |
+| odor left strong | **-0.427** (+0.073 - 0.500) | 0.362 | 0.000 |
+| odor right strong | **+0.533** (+0.033 + 0.500) | 0.434 | 0.000 |
+| vision left strong | **+0.411** (+0.031 + 0.380) | 0.278 | 0.000 |
+| vision right strong | **-0.432** (-0.052 - 0.380) | 0.257 | 0.000 |
+| looming world channels | -0.201 (-0.201 + 0.000) | 0.800 | **0.789** (+0.239 + 0.550) |
+| looming pure (+tonic) | -0.193 (-0.193 + 0.000) | 0.617 | **0.792** (+0.242 + 0.550) |
+
+Looming escape clears 0.3 filtered on tick 1 after onset in rate
+mode (0.488, 0.690, 0.761, 0.781) and spiking mode (0.390, 0.503,
+0.832, 0.927) -- inside the 4-tick / ~200 ms budget both ways.
+Spiking at inhibitory_gain 0.6: DNp01-left spikes intermittently
+under looming (5 spikes / 10 ticks) and never in cruise/odor/
+vision; at 1.0 it never spikes. World-level (live `Session`,
+objects cleared first): food placed 3.5 m away at +/-0.6 rad bearing
+reduces heading error from 0.600 rad to min 0.337 (left) / 0.004
+(right) within 3 s -- the left/right asymmetry is real (wind plume
+plus the connectome's right-biased turn component); a branch placed
+2 m ahead registers prox 0.75, state AVOIDING, heading turns away
++0.173 rad over 2 s; `spawn_threat` (now 1.7 m ahead, looming 0.59)
+clears escape 0.3 by tick 2 with state EVADING.
+
+**Honest labelling -- read this before quoting any number above.**
+The sign flips for odor/vision turn and most of the escape
+magnitude are **not connectome output**. They come from a hand-set
+bilateral-difference interface term (odor approach: turn toward the
+stronger antenna; vision avoid: turn away from the stronger side;
+looming escape floor 0.55 x looming channel), labelled
+`interface_not_connectome_not_biology` in code, /health
+(`decoder_calibration`) and every payload. It exists because
+measurement showed no single linear readout of this extract gives
+both behaviours: odor side lateralises the flight pool one way
+(left/right population means swap), vision lateralises it the
+opposite way, and the DNa turn pools stay right-biased for odor on
+either side (+0.073/+0.033 connectome turn above -- still
+side-blind). What the connectome itself now contributes, after
+population-mean readout and E/I rebalancing (inhibitory_gain 0.6:
+cruise bias ~0, looming escape mean +0.048/max +0.090 vs -0.072 at
+1.0, no saturation change; 0.4 was rejected for cruise/vision
+escape false positives), is thrust, the looming turn, ~0.24 of
+escape, and DNp01 spiking under looming. Population gains
+(turn x4, thrust x14, escape x5), the E/I rebalance and the
+bilateral coefficients are interface calibration of an abstract
+rate/LIF model -- not biology, not fitted parameters, and never to
+be described as the connectome steering on its own. The
+max-per-action readout remains in every payload as `motor_raw`
+audit; `motor_population_by_side` shows the flight-pool
+lateralisation directly.
 
 Re-extract or change the subcircuit size:
 ```bash

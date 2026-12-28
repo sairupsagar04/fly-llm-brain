@@ -123,6 +123,11 @@ body {
   font-family: var(--mono); font-size: 9px; font-weight: 800; letter-spacing: .14em;
   color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg);
 }
+.strip-counts {
+  font-family: var(--mono); font-size: 10px; font-weight: 700;
+  font-variant-numeric: tabular-nums; color: var(--accent);
+  border: 1px solid var(--line-bright); padding: 3px 6px; white-space: nowrap;
+}
 
 /* ---------- right telemetry rail ---------- */
 .ledger {

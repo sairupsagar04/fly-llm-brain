@@ -24,7 +24,9 @@ only floating-point summation order of synaptic input differs.
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field
-from .connectome import Connectome
+from .connectome import (Connectome, motor_max_readout,
+                         motor_population_by_side,
+                         motor_population_readout)
 
 _OUTGOING_CACHE: dict = {}
 
@@ -63,17 +65,21 @@ class SpikeResult:
     state: SpikeState | None = None     # pass back in for persistent membrane
 
     def motor_readout(self, conn: Connectome):
-        """Strongest normalised firing rate per motor action (same shape as rate mode)."""
-        out = {}
-        for n in conn.by_role("motor"):
-            key = n.action or n.name or n.id
-            out[key] = max(out.get(key, 0.0), self.final[conn.index[n.id]])
-        return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+        """Strongest normalised firing rate per action (audit, as rate)."""
+        return motor_max_readout(conn, self.final)
+
+    def motor_population_readout(self, conn: Connectome):
+        """Population-mean firing rate per action (Phase 2 steering)."""
+        return motor_population_readout(conn, self.final)
+
+    def motor_population_by_side(self, conn: Connectome):
+        return motor_population_by_side(conn, self.final)
 
 
 def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
                      dt_ms=1.0, tau_ms=20.0, threshold=1.0, reset=0.0,
                      refractory_steps=2, gain=3.0, input_gain=12.0,
+                     excitatory_gain=1.0, inhibitory_gain=1.0,
                      state: SpikeState | None = None) -> SpikeResult:
     """Run LIF dynamics. Sensory values (0-1) are a sustained input current.
 
@@ -83,6 +89,16 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
     enters as ``(dt/tau) * current`` per step. Both are explicit because
     weight scaling is the classic way spiking readouts go wrong.
 
+    ``excitatory_gain`` / ``inhibitory_gain`` scale synaptic jumps by
+    edge sign (Phase 2 E/I balance calibration, mirroring rate mode).
+    At the defaults (1.0/1.0) the DNp01 escape neurons never spike on
+    the FlyWire extract -- looming drives their membrane to about
+    -0.5/-1.4, i.e. post-normalisation over-weights inhibition onto
+    them. The live bridge passes inhibitory_gain=0.6 (measured:
+    DNp01-left spikes intermittently under looming, never in cruise /
+    odor / vision; see README sensitivity section). That is interface
+    calibration of an abstract LIF, not a biological E/I measurement.
+
     ``state`` (from a previous result's ``.state``) continues membrane /
     refractory / previous-spike state; ``None`` starts from reset exactly
     as before. The passed state is copied, never mutated.
@@ -90,6 +106,8 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
     if steps < 1: raise ValueError("steps>=1")
     if tau_ms <= 0 or dt_ms <= 0: raise ValueError("dt_ms and tau_ms must be > 0")
     if threshold <= reset: raise ValueError("threshold must exceed reset")
+    if gain < 0 or excitatory_gain < 0 or inhibitory_gain < 0:
+        raise ValueError("gains must be >= 0")
     inp = [0.0] * conn.n
     for nid, v in sensory.items():
         if nid not in conn.index: raise KeyError(f"unknown sensory neuron {nid}")
@@ -118,7 +136,8 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
         synaptic = [0.0] * conn.n
         for pre in prev_spikes:
             for post, w in outgoing[pre]:
-                synaptic[post] += gain * w
+                synaptic[post] += gain * (
+                    excitatory_gain if w >= 0 else inhibitory_gain) * w
         nxt = list(v)
         for i in range(conn.n):
             if refractory[i] > 0:
@@ -143,6 +162,8 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
     params = {"dt_ms": dt_ms, "tau_ms": tau_ms, "threshold": threshold,
               "reset": reset, "refractory_steps": refractory_steps,
               "gain": gain, "input_gain": input_gain, "steps": steps,
+              "excitatory_gain": excitatory_gain,
+              "inhibitory_gain": inhibitory_gain,
               "persistent_state": state is not None}
     carried = SpikeState(membrane=list(v), refractory=list(refractory),
                          prev_spikes=list(prev_spikes))

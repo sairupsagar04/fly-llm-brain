@@ -1,7 +1,8 @@
 import type {
   BackendHealth, ConnectionState, ControlMode, FlightState, Pathways,
-  SourceMode, TickPayload,
+  SimEvent, SourceMode, TickPayload, WorldCounts,
 } from '../store/useSimStore'
+import type { Food, Obstacle, ObstacleKind, Vec3 } from '../sim/engine'
 
 // Hosted path: set VITE_API_BASE_URL=https://<render-host> and
 // VITE_WS_BASE_URL=wss://<render-host> in Vercel env. Legacy
@@ -68,6 +69,74 @@ export function pickDecoder(obj: Record<string, any> | undefined): Record<string
   return undefined
 }
 
+/** Flatten a numeric record, one nesting level deep (prefix_key).
+ *  Calibration gains / command components arrive in evolving shapes;
+ *  non-numeric leaves are dropped, never crash the tick. */
+export function pickNumericRecord(obj: unknown): Record<string, number> | undefined {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return undefined
+  const out: Record<string, number> = {}
+  for (const [key, val] of Object.entries(obj as Record<string, unknown>)) {
+    const n = numOrUndef(val)
+    if (n !== undefined) { out[key] = n; continue }
+    if (val && typeof val === 'object' && !Array.isArray(val)) {
+      for (const [k2, v2] of Object.entries(val as Record<string, unknown>)) {
+        const n2 = numOrUndef(v2)
+        if (n2 !== undefined) out[`${key}_${k2}`] = n2
+      }
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+/** Decoder calibration gains (interface gain, not biology), wherever
+ *  the backend nests them. */
+export function pickCalibration(p: Record<string, any>): Record<string, number> | undefined {
+  return pickNumericRecord(p.decoder_calibration)
+    ?? pickNumericRecord(p.calibration)
+    ?? pickNumericRecord(p.decoder?.calibration)
+    ?? pickNumericRecord(p.decoder_filter?.calibration)
+}
+
+/** Per-action command components (population-decoder contributions). */
+export function pickCommandComponents(p: Record<string, any>): Record<string, number> | undefined {
+  return pickNumericRecord(p.command_components)
+    ?? pickNumericRecord(p.motor_components)
+    ?? pickNumericRecord(p.command?.components)
+    ?? pickNumericRecord(p.motor?.command_components)
+    ?? pickNumericRecord(p.command)
+}
+
+/** Backend event lines: strings or {tick, text|message} objects. */
+export function pickEvents(p: Record<string, any>, fallbackTick: number): SimEvent[] | undefined {
+  const raw = p.events ?? p.event_log
+  if (!Array.isArray(raw)) return undefined
+  const out: SimEvent[] = []
+  for (const e of raw) {
+    if (typeof e === 'string' && e.trim()) {
+      out.push({ tick: fallbackTick, text: e })
+    } else if (e && typeof e === 'object') {
+      const text = typeof e.text === 'string' ? e.text
+        : typeof e.message === 'string' ? e.message : ''
+      if (!text.trim()) continue
+      const tick = numOrUndef(e.tick) ?? fallbackTick
+      out.push({ tick, text: text.startsWith('t=') ? text : `t=${tick} | ${text}` })
+    }
+  }
+  return out.length > 0 ? out : undefined
+}
+
+/** World object counts from world.counts or payload-level counts. */
+export function pickCounts(p: Record<string, any>): WorldCounts | undefined {
+  const c = (p.world?.counts ?? p.counts) as Record<string, any> | undefined
+  if (!c || typeof c !== 'object') return undefined
+  const foods = pickNum(c, ['foods', 'food', 'food_count'])
+  const obstacles = pickNum(c, ['obstacles', 'obstacle', 'obstacle_count'])
+  if (foods === undefined && obstacles === undefined) return undefined
+  return { foods: foods ?? 0, obstacles: obstacles ?? 0 }
+}
+
+const OBSTACLE_KINDS: ObstacleKind[] = ['rock', 'post', 'bush', 'tree', 'branch', 'flower']
+
 /** Validate + normalise a backend tick. Unknown fields tolerated;
  *  missing sensory channels default to 0 rather than crashing. */
 export function normalizePayload(v: unknown): TickPayload | null {
@@ -80,11 +149,32 @@ export function normalizePayload(v: unknown): TickPayload | null {
   const pathways: Pathways | undefined =
     p.pathways && Array.isArray(p.pathways.nodes) && Array.isArray(p.pathways.edges)
       ? p.pathways : undefined
+  const world = p.world && Array.isArray(p.world.obstacles) && Array.isArray(p.world.foods)
+    ? {
+        obstacles: (p.world.obstacles as any[])
+          .filter(o => o && Array.isArray(o.pos))
+          .map((o, i): Obstacle => ({
+            id: num(o.id, 10000 + i),
+            kind: OBSTACLE_KINDS.includes(o.kind) ? o.kind : 'rock',
+            pos: vec(o.pos) as Vec3,
+            radius: num(o.radius, 0.5), height: num(o.height, 0.5),
+          })),
+        foods: (p.world.foods as any[])
+          .filter(f => f && Array.isArray(f.pos))
+          .map((f, i): Food => ({ id: num(f.id, 20000 + i), pos: vec(f.pos) as Vec3 })),
+        threat: Array.isArray(p.world.threat) ? vec(p.world.threat) as Vec3 : null,
+        light_on: p.world.light_on !== false,
+        counts: pickCounts(p),
+      }
+    : undefined
   return {
     tick: p.tick,
     seq: pickNum(p, ['seq', 'sequence', 'seq_no']),
     serverTimeMs: pickServerTimeMs(p),
     decoder: pickDecoder(p),
+    decoderCalibration: pickCalibration(p),
+    commandComponents: pickCommandComponents(p),
+    events: pickEvents(p, p.tick),
     fly: { pos: vec(p.fly.pos), vel: vec(p.fly.vel), rot: vec(p.fly.rot), wing_speed: num(p.fly.wing_speed, 1) },
     sensory: {
       vision_left: num(p.sensory.vision_left), vision_center: num(p.sensory.vision_center),
@@ -117,8 +207,7 @@ export function normalizePayload(v: unknown): TickPayload | null {
     mode: (['connectome_rate', 'connectome_spiking', 'evolved_mlp', 'reflex_baseline']
       .includes(p.mode) ? p.mode : undefined) as ControlMode | undefined,
     motor_raw: p.motor_raw && typeof p.motor_raw === 'object' ? p.motor_raw : undefined,
-    world: p.world && Array.isArray(p.world.obstacles) && Array.isArray(p.world.foods)
-      ? p.world : undefined,
+    world,
   }
 }
 

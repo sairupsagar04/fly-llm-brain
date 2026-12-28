@@ -252,3 +252,43 @@ describe('stability (video jitter/flip/ground-clip regression)', () => {
     }
   })
 })
+
+import { isBrowserOwnedMode, swoopThreat } from './engine'
+describe('Fix 1: browser-owned modes + reflex looming + swoop', () => {
+  it('reflex_baseline and evolved_mlp are browser-owned; connectome modes are not', () => {
+    expect(isBrowserOwnedMode('reflex_baseline')).toBe(true)
+    expect(isBrowserOwnedMode('evolved_mlp')).toBe(true)
+    expect(isBrowserOwnedMode('connectome_rate')).toBe(false)
+    expect(isBrowserOwnedMode('connectome_spiking')).toBe(false)
+  })
+  it('reflex: threat spawn raises looming sensor, ESCAPE > 0.3, EVADING', () => {
+    const st = createSim(11, [0, 1.6, 6]); st.heading = 0
+    // looming-button target: 2.2 m ahead, swoop entry offset like the store
+    const target: [number, number, number] = [0, 2.0, 3.8]
+    let from: [number, number, number] = [target[0] + 2.4, target[1] + 1.6, target[2] - 2.4]
+    let maxLooming = 0, maxEscape = 0, evadedAt = -1
+    for (let i = 0; i < 90; i++) {
+      from = swoopThreat(from, target, 1 / 60)
+      stepSim(st, env({ threat: from }), seedGenome(7), 1 / 60, 'reflex_baseline')
+      maxLooming = Math.max(maxLooming, st.sensory.looming)
+      maxEscape = Math.max(maxEscape, st.motor.escape)
+      if (st.state === 'EVADING' && evadedAt < 0) evadedAt = i / 60
+    }
+    expect(maxLooming).toBeGreaterThan(0.32)
+    expect(maxEscape).toBeGreaterThan(0.3)
+    expect(evadedAt).toBeGreaterThanOrEqual(0)
+    expect(evadedAt).toBeLessThan(1) // escapes within 1 s of spawn
+  })
+  it('swoop converges on target and is frame-rate independent', () => {
+    const target: [number, number, number] = [0, 2, 0]
+    let a: [number, number, number] = [5, 5, -5]
+    for (let i = 0; i < 180; i++) a = swoopThreat(a, target, 1 / 60)
+    expect(Math.hypot(a[0] - target[0], a[1] - target[1], a[2] - target[2])).toBeLessThan(0.01)
+    // 1 s at 30 Hz ≈ 1 s at 120 Hz (exponential, not per-frame lerp)
+    let b: [number, number, number] = [5, 5, -5]
+    let c: [number, number, number] = [5, 5, -5]
+    for (let i = 0; i < 30; i++) b = swoopThreat(b, target, 1 / 30)
+    for (let i = 0; i < 120; i++) c = swoopThreat(c, target, 1 / 120)
+    expect(Math.abs(b[0] - c[0])).toBeLessThan(0.05)
+  })
+})

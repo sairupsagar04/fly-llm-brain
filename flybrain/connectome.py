@@ -77,6 +77,11 @@ class Neuron:
     modality: str = ""   # for sensory: vision/olfaction/...
     action: str = ""     # for motor: walk/turn_left/...
     neurotransmitter: str = ""  # optional, e.g. acetylcholine/gaba (Dale)
+    # Hemisphere from the source annotation (left|right|center|"").
+    # Preserved through the loader (Phase 2): the population decoder's
+    # by-side audit readout needs it, and dropping it silently made
+    # left/right motor pools indistinguishable downstream.
+    side: str = ""
 
 
 @dataclass
@@ -130,10 +135,14 @@ def load_neurons(path, strict=False) -> list[Neuron]:
             problems.append(f"neuron {r['id']}: unknown modality {modality!r}")
         nt = str(r.get("neurotransmitter", r.get("transmitter",
                  r.get("nt", ""))) or "").strip().lower()
+        side = str(r.get("side", "") or "").strip().lower()
+        if side and side not in ("left", "right", "center"):
+            problems.append(f"neuron {r['id']}: unknown side {side!r} "
+                            "(kept as given)")
         out.append(Neuron(id=str(r["id"]), name=str(r.get("name", "")),
                           role=role, modality=modality,
                           action=str(r.get("action", "")).strip().lower(),
-                          neurotransmitter=nt))
+                          neurotransmitter=nt, side=side))
     if problems and strict:
         raise ValueError("neuron validation failed: " + "; ".join(problems[:10]))
     if len({n.id for n in out}) != len(out):
@@ -166,6 +175,10 @@ def load_connectome(connections_csv, neurons_json, source_label="unknown",
                                            for n in neurons if n.role == "sensory")),
         "motor_actions": dict(Counter(n.action or "(none)"
                                       for n in neurons if n.role == "motor")),
+        "side_counts": dict(Counter(n.side or "(none)" for n in neurons)),
+        "motor_action_sides": dict(Counter(
+            f"{n.action or '(none)'}:{n.side or '(none)'}"
+            for n in neurons if n.role == "motor")),
         "rows_read": 0, "edges_kept_raw": 0, "edges_final": 0,
         "skipped_unmapped_neuron": 0, "skipped_bad_weight": 0,
         "skipped_blank_row": 0, "duplicate_edges_merged": 0,
@@ -356,6 +369,61 @@ def validate_connectome(conn: Connectome) -> dict:
     }
 
 
+def motor_max_readout(conn: Connectome, final) -> dict:
+    """Strongest (largest) motor neuron per action -- audit readout.
+
+    Negative = inhibited, never floored to 0 (that would hide
+    inhibitory readouts). This was the pre-Phase-2 steering readout;
+    it is kept as ``motor_raw`` for audit because max-per-action lets
+    one hot neuron in a 141-neuron flight pool outvote the whole
+    2+2-neuron turn pool, which is how turn ended up noise-scale.
+    """
+    out = {}
+    for n in conn.by_role("motor"):
+        key = n.action or n.name or n.id
+        value = float(final[conn.index[n.id]])
+        out[key] = value if key not in out else max(out[key], value)
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+def motor_population_readout(conn: Connectome, final) -> dict:
+    """Population MEAN activation per motor action (Phase 2 decoder).
+
+    Every neuron labelled with an action contributes equally, so a
+    141-neuron flight pool and a 2-neuron turn pool are each one
+    population signal instead of a max-statistic race. Means are
+    small (most pool members sit near 0); the decoder's labelled
+    interface gains, not hidden rescaling here, bring them to
+    command scale. Negative means are kept, never floored.
+    """
+    sums: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for n in conn.by_role("motor"):
+        key = n.action or n.name or n.id
+        sums[key] = sums.get(key, 0.0) + float(final[conn.index[n.id]])
+        counts[key] = counts.get(key, 0) + 1
+    out = {k: sums[k] / counts[k] for k in sums}
+    return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+
+
+def motor_population_by_side(conn: Connectome, final) -> dict:
+    """Population mean per ``action:side`` (audit of lateralisation).
+
+    On the FlyWire extract this is where odor side actually shows up
+    (flight-left vs flight-right means swap with odor side) even
+    though the DNa turn pools do not lateralise -- see README
+    sensitivity section. Neurons without a side report ``:unknown``.
+    """
+    sums: dict[str, float] = {}
+    counts: dict[str, int] = {}
+    for n in conn.by_role("motor"):
+        key = f"{n.action or n.name or n.id}:{n.side or 'unknown'}"
+        sums[key] = sums.get(key, 0.0) + float(final[conn.index[n.id]])
+        counts[key] = counts.get(key, 0) + 1
+    out = {k: sums[k] / counts[k] for k in sums}
+    return dict(sorted(out.items()))
+
+
 @dataclass
 class SimResult:
     history: list[list[float]]  # activation per step
@@ -364,14 +432,13 @@ class SimResult:
     params: dict = field(default_factory=dict)
     diagnostics: dict = field(default_factory=dict)
     def motor_readout(self, conn: Connectome):
-        out = {}
-        for n in conn.by_role("motor"):
-            key = n.action or n.name or n.id
-            value = self.final[conn.index[n.id]]
-            # Strongest (largest) neuron per action; negative = inhibited,
-            # never floored to 0 (that would hide inhibitory readouts).
-            out[key] = value if key not in out else max(out[key], value)
-        return dict(sorted(out.items(), key=lambda kv: -kv[1]))
+        """Max-per-action readout (audit; pre-Phase-2 steering signal)."""
+        return motor_max_readout(conn, self.final)
+    def motor_population_readout(self, conn: Connectome):
+        """Population-mean-per-action readout (Phase 2 steering signal)."""
+        return motor_population_readout(conn, self.final)
+    def motor_population_by_side(self, conn: Connectome):
+        return motor_population_by_side(conn, self.final)
 
 
 def simulate(conn: Connectome, sensory: dict[str, float], steps=12,

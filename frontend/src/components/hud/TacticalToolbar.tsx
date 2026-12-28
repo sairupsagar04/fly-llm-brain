@@ -19,10 +19,11 @@ export default function TacticalToolbar() {
   const showRays = useSimStore(s => s.showRays)
   const showDevMeter = useSimStore(s => s.showDevMeter)
   const training = useSimStore(s => s.training)
+  const counts = useSimStore(s => s.counts)
   const {
     addObstacle, removeObstacle, triggerThreat, dropFood, togglePause,
     resetFly, setCamera, toggleLight, setPlacement, setSource,
-    toggleRays, toggleDevMeter, setTraining,
+    toggleRays, toggleDevMeter, setTraining, clearObjects,
   } = useSimStore.getState()
 
   const placeBtn = (mode: PlacementMode, label: string) => (
@@ -40,6 +41,13 @@ export default function TacticalToolbar() {
         {placeBtn('food', 'Food')}
         {placeBtn('obstacle', 'Obstacle')}
         {placeBtn('threat', 'Threat')}
+        <span className="strip-counts" aria-label={`${counts.foods} foods, ${counts.obstacles} obstacles`}>
+          F {counts.foods} · O {counts.obstacles}
+        </span>
+        <Button variant="danger" onClick={clearObjects}
+          disabled={counts.foods === 0 && counts.obstacles === 0}>
+          Clear
+        </Button>
       </div>
       <div className="strip-group">
         <span className="strip-label">ACT</span>

@@ -240,6 +240,31 @@ export type ControlMode = 'connectome_rate' | 'connectome_spiking' | 'evolved_ml
  *  hybrid (default, used by training rollouts). */
 export type LocalControlMode = 'hybrid' | 'evolved_mlp' | 'reflex_baseline'
 
+/** Modes the browser owns outright: the local engine steers even when
+ *  the backend is connected, and backend telemetry must never
+ *  overwrite the local pose/sensors/motors (Fix 1 — these modes used
+ *  to flatline at zero because the local engine stood down for a
+ *  backend that was not steering them). */
+export const isBrowserOwnedMode = (m: ControlMode): boolean =>
+  m === 'reflex_baseline' || m === 'evolved_mlp'
+
+/**
+ * Predator swoop: exponential approach of the current threat position
+ * toward its target. Frame-rate independent and interruptible (a new
+ * spawn just retargets). The sensory env must use the CURRENT swoop
+ * position returned here — the same point the mesh renders — so
+ * looming rises as the visible threat closes, never from an
+ * invisible target ahead of the mesh.
+ */
+export function swoopThreat(from: Vec3, target: Vec3, dt: number): Vec3 {
+  const k = 1 - Math.exp(-3.4 * Math.max(0, dt))
+  return [
+    from[0] + (target[0] - from[0]) * k,
+    from[1] + (target[1] - from[1]) * k,
+    from[2] + (target[2] - from[2]) * k,
+  ]
+}
+
 export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
                         mode: LocalControlMode = 'hybrid'): void {
   st.time += dt

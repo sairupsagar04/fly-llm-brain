@@ -3,8 +3,10 @@
 Mirrors the frontend mock engine's sensing formulas (7 analytic vision
 rays, bilateral antennae odor with downwind plume stretch, same terrain
 height) so live-backend and browser-fallback flies perceive the same
-meadow. The difference: steering here comes from the connectome motor
-readout through decoder.decode_motor, not reflex rules or the MLP.
+meadow. Steering comes from decoder.decode_calibrated: a connectome
+population-mean component plus a labelled bilateral interface term
+(``interface_not_connectome_not_biology`` -- the split rides every
+payload as ``command_components``), not reflex rules or the MLP.
 State derivation (EVADING/FORAGING/...) is labelling for the UI, based
 on sensory levels + decoder output; it does not steer.
 """
@@ -15,6 +17,23 @@ from dataclasses import dataclass, field
 WIND = (0.55, 0.0, 0.22)
 RAY_OFFSETS = (-1.15, -0.6, -0.22, 0.0, 0.22, 0.6, 1.15)
 RAY_RANGE = 5.0
+# Vision rays fan downward like the lower compound eye (~29 degrees):
+# hit height = fly_y - t * RAY_DOWN_SLOPE. The old 0.06 slope meant a
+# placed branch (height 0.3) or rock (0.55) at cruise altitude ~1.6 m
+# was NEVER sensed -- PROX stayed 0 no matter where it was placed
+# (playtest 2026-12-28). With 0.55 plus flight-height placed dims
+# (PLACED_OBSTACLE_DIMS) an obstacle placed ahead registers prox.
+RAY_DOWN_SLOPE = 0.55
+# Placed-obstacle dimensions (radius, height). Heights reach into the
+# flight band on purpose: a user-placed obstacle is meant to be
+# perceived and avoided, and at the old dims (branch 0.3, rock 0.55,
+# flower 0.5) every kind sat below the vision rays at cruise
+# altitude. The payload carries these dims, so the frontend mesh
+# scales from the same numbers the sensing used.
+PLACED_OBSTACLE_DIMS = {
+    "rock": (0.6, 1.15), "bush": (0.7, 1.45), "post": (0.16, 1.9),
+    "branch": (0.6, 1.15), "flower": (0.35, 0.95), "tree": (0.38, 6.2),
+}
 WORLD_RADIUS = 30.0
 # Collision response (Phase 1): positional push-out is spread over this
 # many ticks instead of teleporting in one tick, plus a decaying outward
@@ -100,6 +119,28 @@ class World:
         obstacles, foods = default_world()
         return cls(obstacles=obstacles, foods=foods)
 
+    def clear_objects(self) -> dict:
+        """Remove every food/obstacle/threat; return what was cleared.
+
+        Backs the ``clear_objects`` mutation (playtest: Reset kept
+        placed objects and there was no way to clear the world).
+        Fly pose/state are untouched -- this clears objects only.
+        """
+        cleared = {"foods": len(self.foods),
+                   "obstacles": len(self.obstacles),
+                   "threat": 1 if self.threat else 0}
+        self.foods = []
+        self.obstacles = []
+        self.threat = None
+        self.threat_until = 0.0
+        return cleared
+
+    def object_counts(self) -> dict:
+        threat = 1 if (self.threat and self.time < self.threat_until) else 0
+        return {"foods": len(self.foods), "obstacles": len(self.obstacles),
+                "threat": threat,
+                "total": len(self.foods) + len(self.obstacles) + threat}
+
 
 def _odor_at(point, foods):
     c = 0.0
@@ -130,7 +171,9 @@ def sense(world: World) -> dict:
             t = tca - math.sqrt(r * r - d2)
             if t < 0 or t > RAY_RANGE:
                 continue
-            if pos[1] - t * 0.06 > o.pos[1] + o.height + 0.1:
+            # Vertical extent at the hit point: downward-fanning
+            # compound-eye ray (RAY_DOWN_SLOPE) vs obstacle top.
+            if pos[1] - t * RAY_DOWN_SLOPE > o.pos[1] + o.height + 0.1:
                 continue
             best = min(best, t)
         rays.append(best)
@@ -148,13 +191,19 @@ def sense(world: World) -> dict:
         diff = (bearing - heading + math.pi) % (2 * math.pi) - math.pi
         threat_side = _clamp(diff / 1.2, -1.0, 1.0)
     ground = _clamp(1 - (pos[1] - terrain_height(pos[0], pos[2])) / 2.2)
+    vision_left = max(prox(rays[0]), prox(rays[1]), prox(rays[2]) * 0.8,
+                      looming * _clamp(-threat_side + 0.35))
+    vision_center = max(prox(rays[2]), prox(rays[3]), prox(rays[4]))
+    vision_right = max(prox(rays[6]), prox(rays[5]), prox(rays[4]) * 0.8,
+                       looming * _clamp(threat_side + 0.35))
     return {
-        "vision_left": max(prox(rays[0]), prox(rays[1]), prox(rays[2]) * 0.8,
-                           looming * _clamp(-threat_side + 0.35)),
+        "vision_left": vision_left,
         "threat_side": threat_side,
-        "vision_center": max(prox(rays[2]), prox(rays[3]), prox(rays[4])),
-        "vision_right": max(prox(rays[6]), prox(rays[5]), prox(rays[4]) * 0.8,
-                            looming * _clamp(threat_side + 0.35)),
+        "vision_center": vision_center,
+        "vision_right": vision_right,
+        # Single proximity number for HUD/tests: strongest vision
+        # channel. Placed-obstacle causality is asserted on this.
+        "prox": max(vision_left, vision_center, vision_right),
         "looming": looming,
         "odor_left": odor_left, "odor_right": odor_right,
         "odor": max(odor_left, odor_right),
@@ -300,7 +349,11 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     world.wing_speed = _clamp(0.45 + speed * 0.22 + commands["escape"] * 0.5, 0.3, 1.6)
     prox_max = max(sensory["vision_left"], sensory["vision_center"],
                    sensory["vision_right"])
-    if sensory["looming"] > 0.32 and commands["escape"] > 0.04:  # DNp01 readout scale on FlyWire graph (~0.06 at full looming)
+    # Phase 2 calibrated escape scale: looming=1 commands ~0.8 raw,
+    # a spawned threat (looming ~0.59) clears 0.3 filtered within a
+    # few ticks. 0.18 keeps EVADING a real escape, not readout noise
+    # (the old 0.04 threshold matched the uncalibrated ~0.06 readout).
+    if sensory["looming"] > 0.32 and commands["escape"] > 0.18:
         world.state = "EVADING"
     elif prox_max > 0.52:
         world.state = "AVOIDING"

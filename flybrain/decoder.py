@@ -16,10 +16,26 @@ original readout for display/audit.
 Phase 1 interface filtering: ``CommandFilter`` low-passes the decoded
 commands (exponential moving average) with a small deadband so tick-to-tick
 decoder jitter does not shake the body. This is actuator/interface
-filtering, NOT biology and NOT decoder calibration (Phase 2): it cannot
-create steering signal the readout does not contain, and the unfiltered
-commands stay available (payload ``commands_raw``) for audit. Constants
-are exposed via ``filter_info()`` in /health and every tick payload.
+filtering, NOT biology: it cannot create steering signal the readout
+does not contain, and the unfiltered commands stay available (payload
+``commands_raw``) for audit. Constants are exposed via
+``filter_info()`` in /health and every tick payload.
+
+Phase 2 population decoder + calibration (``decode_calibrated``): the
+live bridge no longer steers from the max-per-action readout. It uses
+the population MEAN per action, per-action interface gains, an E/I
+balance calibration inside the sim (inhibitory_gain 0.6, measured --
+see ``calibration_info``), and an explicit bilateral-difference
+interface term. The bilateral term exists because measurement showed
+no single linear readout of this extract gives both odor-approach and
+obstacle-avoid: odor side lateralises the flight pool (left/right
+means swap) but vision lateralises it the opposite way, and the DNa
+turn pools stay right-biased for odor on either side. So the
+connectome component is reported separately from the hand-set
+interface component in every payload (``command_components``) and the
+interface term is labelled ``interface_not_connectome_not_biology``
+wherever it appears. It must never be described as connectome
+behaviour in UI or README.
 """
 from __future__ import annotations
 import math
@@ -33,13 +49,12 @@ FILTER_TAU_S = {"turn": 0.14, "thrust_signed": 0.12, "escape": 0.045,
 # the raw input first would discard small directional cues before the EMA
 # can accumulate them, whereas smoothing first lets a consistent weak cue
 # build up in the filter state and only suppresses the *output* while the
-# smoothed value is still negligible. Thresholds are kept well below the
-# measured cruise turn bias (~0.022 on the FlyWire extract; sensitivity
-# table in README.md) and MUST be revalidated against raw motor values
-# when Phase 2 recalibrates decoder gains -- a x15 turn gain would make
-# these thresholds effectively 15x smaller relative to signal, and any
-# future gain reduction could deadband real steering away. The constants
-# are exposed in /health + tick payloads for exactly that check.
+# smoothed value is still negligible. Revalidated for Phase 2
+# (2026-12-28): calibrated turn signals are ~0.15-0.45 and cruise
+# |turn| ~0.01, so the 0.004 turn deadband is ~1% of a real steering
+# command and cannot deadband steering away; escape deadband 0.004 vs
+# looming escape ~0.8 raw. Any future gain reduction must re-run this
+# check. The constants are exposed in /health + tick payloads.
 FILTER_DEADBAND = {"turn": 0.004, "thrust_signed": 0.005, "escape": 0.004,
                    "climb": 0.005, "walk": 0.005, "proboscis_extend": 0.005}
 _FILTERED_KEYS = tuple(FILTER_TAU_S)
@@ -53,14 +68,106 @@ def filter_info() -> dict:
         "deadband": dict(FILTER_DEADBAND),
         "note": "EMA low-pass then output deadband on decoded commands; "
                 "unfiltered values ride the payload as commands_raw. "
-                "Not decoder calibration (Phase 2) and not a "
-                "biological mechanism. Revalidate deadband against "
-                "raw motor values after any Phase 2 gain change.",
+                "Not a biological mechanism. Deadband revalidated "
+                "against Phase 2 calibrated signal scale "
+                "(turn ~0.15-0.45, cruise |turn| ~0.01).",
     }
 
 
 def _clamp(v, lo=-1.0, hi=1.0):
     return max(lo, min(hi, float(v)))
+
+
+# --- Phase 2 calibration constants (all interface, none biology) ---
+# E/I balance inside the sim. Measured on the FlyWire extract
+# (persistent 30 ticks x 4 steps, gain 1.6, population means):
+# inhibitory_gain 1.0 -> cruise escape mean -0.034, looming-world
+# escape mean -0.072 (looming INHIBITS the escape pool), cruise turn
+# (max readout) +0.023 right-biased. inhibitory_gain 0.6 -> cruise
+# escape mean -0.005, looming-world escape mean +0.048 (max +0.090),
+# cruise turn ~0.000, no saturation change (saturated fraction 0.000
+# in cruise/looming at both). Lower (0.4) buys more escape (+0.123)
+# but cruise escape turns positive (+0.013) and vision alone starts
+# exciting escape (+0.026) -- disinhibition false positives. 0.6 is
+# the measured knee. Spiking uses the same 0.6: DNp01-left then
+# spikes intermittently under looming and never in cruise/odor/
+# vision, vs never spiking at 1.0.
+RATE_INHIBITORY_GAIN = 0.6
+SPIKING_INHIBITORY_GAIN = 0.6
+EXCITATORY_GAIN = 1.0
+# Per-action gains from population mean to command scale. Population
+# means on the extract sit at ~0.01-0.06 (most pool members near 0),
+# so these are large by construction; they are actuator scaling
+# chosen so cruise thrust ~0.16, odor thrust ~0.4, looming thrust
+# ~0.8, looming connectome escape ~0.24 before the interface term.
+POPULATION_GAINS = {"turn": 4.0, "thrust": 14.0, "escape": 5.0,
+                    "walk": 6.0, "proboscis_extend": 6.0}
+# Bilateral-difference interface coefficients. Odor: approach --
+# turn toward the stronger antenna, saturating in the antenna
+# difference (world antenna differences are only ~0.02 for a food
+# 3.5 m away at 0.6 rad bearing, hence the 0.02 scale; a one-sided
+# channel stimulus saturates at the coefficient). The odor term is
+# gated by mean odor strength (floor 0.15, full at 0.40) so the
+# ~0.004 antenna difference from distant default foods in cruise
+# does not become a constant wander turn. Vision: avoid -- turn
+# away from the stronger
+# side. Vision-centre: a dead-ahead obstacle gives L~=R, so centre
+# proximity above both sides (and above a 0.45 floor, so tonic
+# cruise vision_center=0.255 never triggers it) turns toward the
+# weaker side, tie-breaking right -- an arbitrary, labelled choice.
+# Looming: escape floor proportional to the looming channel; the
+# connectome escape component alone (rate ~0.24, spiking
+# intermittent ~0-0.42 on spike ticks) does not reliably clear 0.3
+# within 4 ticks after the command filter, so this term guarantees
+# the reflex while the breakdown shows exactly how much is hand-set.
+BILATERAL_COEFFICIENTS = {
+    "odor_turn": 0.5, "odor_diff_scale": 0.02,
+    "odor_gate_floor": 0.15, "odor_gate_span": 0.25,
+    "vision_turn": 0.38, "vision_diff_scale": 0.25,
+    "vision_center_turn": 0.9, "vision_center_floor": 0.45,
+    "looming_escape": 0.55,
+}
+CALIBRATION_KIND = "population_mean_interface_calibration_not_biology"
+INTERFACE_KIND = "interface_not_connectome_not_biology"
+
+
+def calibration_info() -> dict:
+    """Phase 2 calibration constants for /health + tick payload."""
+    return {
+        "kind": CALIBRATION_KIND,
+        "readout": "population_mean_per_action (max-per-action kept "
+                   "as motor_raw for audit)",
+        "gains": dict(POPULATION_GAINS),
+        "ei_balance": {
+            "excitatory_gain": EXCITATORY_GAIN,
+            "rate_inhibitory_gain": RATE_INHIBITORY_GAIN,
+            "spiking_inhibitory_gain": SPIKING_INHIBITORY_GAIN,
+            "justification": "Measured on the FlyWire extract: at "
+                "inhibitory_gain 1.0 looming inhibits the escape "
+                "pool (mean -0.072) and cruise turn is +0.023 "
+                "right-biased; at 0.6 cruise turn ~0, looming "
+                "escape mean +0.048/max +0.090, cruise escape "
+                "still <=0, and spiking DNp01 can spike under "
+                "looming (never at 1.0). At 0.4 cruise/vision "
+                "escape false positives appear. Post-normalisation "
+                "distorts E/I balance; this rebalances the "
+                "interface, it is not a biological E/I measurement.",
+        },
+        "bilateral_coefficients": dict(BILATERAL_COEFFICIENTS),
+        "bilateral_kind": INTERFACE_KIND,
+        "note": "Population gains, E/I rebalancing and the "
+                "bilateral-difference term (odor approach, vision "
+                "avoid, looming escape floor) are hand-set "
+                "interface calibration, NOT connectome output and "
+                "NOT biology. Every tick payload splits turn/escape "
+                "into connectome vs interface components "
+                "(command_components); only the connectome "
+                "component comes from the graph. No single linear "
+                "readout of this extract gives both odor-approach "
+                "and obstacle-avoid (flight-pool lateralisation "
+                "flips sign between odor and vision), which is why "
+                "the interface term exists and is labelled.",
+    }
 
 
 def decode_motor(motor: dict) -> dict:
@@ -83,6 +190,109 @@ def decode_motor(motor: dict) -> dict:
         "walk": walk,
         "proboscis_extend": proboscis,
         "raw": dict(motor),
+    }
+
+
+def decode_calibrated(population: dict, channels: dict) -> dict:
+    """Population-mean readout + labelled interface terms -> commands.
+
+    ``population`` is ``motor_population_readout`` (mean per action);
+    ``channels`` is the sensory channel dict injected into the graph
+    this tick (odor_left/right, vision_left/center/right, looming).
+    Returns the same command keys as ``decode_motor`` plus
+    ``components``: the connectome vs interface split for turn and
+    escape (and thrust), so no consumer can mistake the hand-set
+    bilateral term for graph output. ``total_raw`` is the clamped
+    sum that feeds the command filter; ``pre_clamp_total`` keeps the
+    unclamped sum so the split always adds up for audit.
+    """
+    g = lambda k: float(population.get(k, 0.0) or 0.0)
+    ch = lambda k: _clamp(float(channels.get(k, 0.0) or 0.0), 0.0, 1.0)
+    gains, bil = POPULATION_GAINS, BILATERAL_COEFFICIENTS
+
+    # Connectome components: opponent differences of population means.
+    turn_conn = gains["turn"] * (g("turn_right") - g("turn_left"))
+    thrust_conn = gains["thrust"] * (g("flight") - g("stop"))
+    escape_conn = gains["escape"] * g("escape_jump")
+    walk = _clamp(gains["walk"] * g("walk"), 0.0, 1.0)
+    proboscis = _clamp(gains["proboscis_extend"]
+                       * g("proboscis_extend"), 0.0, 1.0)
+
+    # Bilateral interface components (NOT connectome, NOT biology).
+    odor_diff = ch("odor_right") - ch("odor_left")     # approach: R-L
+    odor_mean = 0.5 * (ch("odor_left") + ch("odor_right"))
+    odor_gate = _clamp((odor_mean - bil["odor_gate_floor"])
+                       / bil["odor_gate_span"], 0.0, 1.0)
+    turn_odor = (bil["odor_turn"] * odor_gate * math.tanh(
+        odor_diff / bil["odor_diff_scale"]))
+    vision_diff = ch("vision_left") - ch("vision_right")  # avoid: L-R
+    turn_vision = bil["vision_turn"] * math.tanh(
+        vision_diff / bil["vision_diff_scale"])
+    center_excess = max(0.0, ch("vision_center") - max(
+        ch("vision_left"), ch("vision_right"),
+        bil["vision_center_floor"]))
+    # Turn toward the weaker side; dead-ahead tie breaks right
+    # (arbitrary deterministic choice, labelled in calibration_info).
+    center_dir = -1.0 if vision_diff < -0.02 else 1.0
+    turn_center = bil["vision_center_turn"] * center_excess * center_dir
+    escape_looming = bil["looming_escape"] * ch("looming")
+
+    turn_pre = turn_conn + turn_odor + turn_vision + turn_center
+    escape_pre = escape_conn + escape_looming
+    turn = _clamp(turn_pre)
+    thrust_signed = _clamp(thrust_conn)
+    escape = _clamp(escape_pre, 0.0, 1.0)
+    # Climb is an actuator mapping, not a readout: thrust lifts,
+    # escape lifts harder, cruise thrust alone roughly holds height
+    # (world cruise-altitude rule does the rest). The raw
+    # flight-walk opponent is kept in components for audit because
+    # under looming walk exceeds flight and would command a dive
+    # during escape.
+    climb = _clamp(0.55 * thrust_signed + 0.65 * escape - 0.2)
+    return {
+        "turn": turn,
+        "left_turn": _clamp(-turn, 0.0, 1.0),
+        "right_turn": _clamp(turn, 0.0, 1.0),
+        "thrust": _clamp(thrust_signed, 0.0, 1.0),
+        "thrust_signed": thrust_signed,
+        "escape": escape,
+        "climb": climb,
+        "dive": _clamp(-thrust_signed, 0.0, 1.0),
+        "pitch": _clamp(-thrust_signed * 0.35, -0.65, 0.65),
+        "walk": walk,
+        "proboscis_extend": proboscis,
+        "raw": dict(population),
+        "components": {
+            "kind": INTERFACE_KIND,
+            "turn": {
+                "connectome": turn_conn,
+                "interface_odor": turn_odor,
+                "interface_vision": turn_vision,
+                "interface_vision_center": turn_center,
+                "interface_total": turn_odor + turn_vision + turn_center,
+                "pre_clamp_total": turn_pre,
+                "total_raw": turn,
+            },
+            "escape": {
+                "connectome": escape_conn,
+                "interface_looming": escape_looming,
+                "interface_total": escape_looming,
+                "pre_clamp_total": escape_pre,
+                "total_raw": escape,
+            },
+            "thrust": {
+                "connectome": thrust_conn,
+                "interface_total": 0.0,
+                "pre_clamp_total": thrust_conn,
+                "total_raw": thrust_signed,
+            },
+            "climb": {
+                "connectome_flight_minus_walk": g("flight") - g("walk"),
+                "actuator_mapping": "0.55*thrust_signed + "
+                                    "0.65*escape - 0.2 (interface)",
+                "total_raw": climb,
+            },
+        },
     }
 
 

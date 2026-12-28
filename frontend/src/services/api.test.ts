@@ -93,3 +93,60 @@ describe('parseHealth Phase 0 fields (defensive)', () => {
     expect(h.ollama.available).toBe(false)
   })
 })
+
+describe('normalizePayload Fix 1 contract (defensive)', () => {
+  it('parses counts, events, calibration, command components, threat', () => {
+    const p = normalizePayload({
+      ...baseTick,
+      decoder_calibration: { escape_gain: 15, turn: { left: 8, right: 8.5 }, label: 'x' },
+      command_components: { escape: 0.42, turn_left: -0.1 },
+      events: [
+        { tick: 41, text: 'placed food @ (1.0, 2.0)' },
+        'backend note',
+        { message: 't=40 | already prefixed' },
+        { nope: true }, 42,
+      ],
+      world: {
+        obstacles: [{ id: 1, kind: 'rock', pos: [0, 0, 0], radius: 0.5, height: 0.5 },
+                    { kind: 'ufo', pos: [1, 0, 1] }, { pos: 'bad' }],
+        foods: [{ id: 2, pos: [1, 0.3, 2] }],
+        threat: [4, 2.4, -3], light_on: true,
+        counts: { foods: 1, obstacles: 2 },
+      },
+    })!
+    expect(p.decoderCalibration).toEqual({ escape_gain: 15, turn_left: 8, turn_right: 8.5 })
+    expect(p.commandComponents).toEqual({ escape: 0.42, turn_left: -0.1 })
+    expect(p.events).toEqual([
+      { tick: 41, text: 't=41 | placed food @ (1.0, 2.0)' },
+      { tick: 42, text: 'backend note' },
+      { tick: 42, text: 't=40 | already prefixed' },
+    ])
+    expect(p.world!.threat).toEqual([4, 2.4, -3])
+    expect(p.world!.counts).toEqual({ foods: 1, obstacles: 2 })
+    expect(p.world!.obstacles).toHaveLength(2) // malformed entry filtered
+    expect(p.world!.obstacles[1].kind).toBe('rock') // unknown kind → rock
+  })
+
+  it('older backend without Fix 1 fields: all optional, nothing crashes', () => {
+    const p = normalizePayload(baseTick)!
+    expect(p.decoderCalibration).toBeUndefined()
+    expect(p.commandComponents).toBeUndefined()
+    expect(p.events).toBeUndefined()
+    expect(p.world).toBeUndefined()
+  })
+
+  it('nested alias shapes for calibration / components / counts', () => {
+    const p = normalizePayload({
+      ...baseTick,
+      decoder: { alpha: 0.3, calibration: { escape_gain: 12 } },
+      command: { components: { thrust: 0.7 } },
+      counts: { food_count: 3, obstacle_count: 9 },
+      world: { obstacles: [], foods: [], threat: null, light_on: false },
+    })!
+    expect(p.decoderCalibration).toEqual({ escape_gain: 12 })
+    expect(p.commandComponents).toEqual({ thrust: 0.7 })
+    expect(p.world!.counts).toEqual({ foods: 3, obstacles: 9 })
+    expect(p.world!.threat).toBeNull()
+    expect(p.world!.light_on).toBe(false)
+  })
+})
