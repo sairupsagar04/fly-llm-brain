@@ -73,6 +73,14 @@ TICK_HZ = 18
 # reset, ~115 ms pure-Python on the FlyWire extract -- over budget).
 RATE_STEPS_PER_TICK = 4
 SPIKING_STEPS_PER_TICK = 20
+# Phase 2 mode-switch warm-up: first tick in a mode whose carried
+# state is empty (session start / after reset / first switch into
+# spiking) pre-rolls the sim on the current injection before the
+# command is decoded, so motors do not flatline/ramp for seconds
+# while membrane/activation state integrates from rest (playtest
+# Fix 2). Warm-up steps are reported in payload brain_state.
+RATE_WARMUP_STEPS = 32
+SPIKING_WARMUP_STEPS = 120
 MAJOR_TRANSITIONS = {("FORAGING", "EVADING"), ("CRUISING", "EVADING"),
                      ("AVOIDING", "EVADING")}
 
@@ -149,15 +157,21 @@ def persistent_state_info() -> dict:
     return {
         "rate": {"carried": "activation_vector",
                  "steps_per_tick": RATE_STEPS_PER_TICK,
-                 "reset_on": ["reset", "mode_change"]},
+                 "reset_on": ["reset"],
+                 "warmup_steps_on_cold_entry": RATE_WARMUP_STEPS},
         "spiking": {"carried": "membrane+refractory+prev_spikes",
                     "steps_per_tick": SPIKING_STEPS_PER_TICK,
-                    "reset_on": ["reset", "mode_change"],
+                    "reset_on": ["reset"],
+                    "warmup_steps_on_cold_entry": SPIKING_WARMUP_STEPS,
                     "readout_window": "per_tick_spike_counts"},
         "note": "Persistence integrates state across ticks. "
-                "Steering calibration is Phase 2 "
-                "(decoder_calibration); see README sensitivity "
-                "table for before/after measurements.",
+                "Mode switches PRESERVE both modes' carried state "
+                "and the command filter (Phase 2, playtest Fix 2: "
+                "switching must not flatline motors); only reset "
+                "clears state, and a cold entry pre-rolls warm-up "
+                "steps on the current injection. Steering "
+                "calibration is Phase 2 (decoder_calibration); see "
+                "README sensitivity table.",
     }
 
 
@@ -361,8 +375,13 @@ class Session:
             if mode in ("connectome_rate", "connectome_spiking"):
                 if mode != self.mode:
                     self.mode = mode
-                    self._reset_brain_state()
-                    self._log_event("set_mode", f"mode -> {mode}")
+                    # Phase 2 (playtest Fix 2): do NOT reset brain
+                    # or filter state on mode switch -- resetting
+                    # zeroed/ramped motors for seconds. Both modes'
+                    # carried state is preserved; a cold entry is
+                    # warmed up in tick() instead.
+                    self._log_event("set_mode", f"mode -> {mode} "
+                                    "(state preserved)")
             elif mode:
                 # Browser-owned modes (MLP/reflex): backend mode is
                 # unchanged; log it so UI/backend labels can be
@@ -444,8 +463,17 @@ class Session:
         # inhibitory_gain 0.6 in both modes, measured on the extract.
         # At 1.0 looming inhibits the escape pool and spiking DNp01
         # never spikes; at 0.6 cruise bias ~0 and escape responds.
+        warmup_steps = 0
         if self.mode == "connectome_spiking":
             state_carried = self._spike_state is not None
+            if not state_carried:
+                warm = simulate_spiking(
+                    self.conn, inj, steps=SPIKING_WARMUP_STEPS,
+                    excitatory_gain=EXCITATORY_GAIN,
+                    inhibitory_gain=SPIKING_INHIBITORY_GAIN,
+                    state=None)
+                self._spike_state = warm.state
+                warmup_steps = SPIKING_WARMUP_STEPS
             sim = simulate_spiking(
                 self.conn, inj, steps=SPIKING_STEPS_PER_TICK,
                 excitatory_gain=EXCITATORY_GAIN,
@@ -455,6 +483,21 @@ class Session:
             steps_per_tick = SPIKING_STEPS_PER_TICK
         else:
             state_carried = self._activation is not None
+            if not state_carried:
+                try:
+                    from .fast import simulate_fast as _sf
+                    _warm = _sf(self.conn, inj, steps=RATE_WARMUP_STEPS,
+                                excitatory_gain=EXCITATORY_GAIN,
+                                inhibitory_gain=RATE_INHIBITORY_GAIN,
+                                initial=None)
+                except RuntimeError:
+                    _warm = simulate(
+                        self.conn, inj, steps=RATE_WARMUP_STEPS,
+                        excitatory_gain=EXCITATORY_GAIN,
+                        inhibitory_gain=RATE_INHIBITORY_GAIN,
+                        initial=None)
+                self._activation = list(_warm.final)
+                warmup_steps = RATE_WARMUP_STEPS
             try:
                 from .fast import simulate_fast
                 sim = simulate_fast(
@@ -525,6 +568,7 @@ class Session:
                 "persistent": True,
                 "state_carried": state_carried,
                 "steps_per_tick": steps_per_tick,
+                "warmup_steps": warmup_steps,
                 "carried": ("membrane+refractory+prev_spikes"
                             if self.mode == "connectome_spiking"
                             else "activation_vector"),

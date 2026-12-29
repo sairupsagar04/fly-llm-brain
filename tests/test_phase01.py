@@ -80,7 +80,7 @@ class TestPersistentRateState(unittest.TestCase):
         self.assertEqual(max(abs(v) for v in stateless.final), 0.0)
         self.assertGreater(max(abs(v) for v in carried.final), 0.01)
 
-    def test_session_carries_then_resets_on_reset_and_mode_change(self):
+    def test_session_carries_resets_on_reset_preserves_on_mode_change(self):
         s = Session(sample(), None)
         p1 = s.tick(DT)
         self.assertFalse(p1["brain_state"]["state_carried"])
@@ -94,8 +94,21 @@ class TestPersistentRateState(unittest.TestCase):
         s.mutations.put_nowait({"type": "set_mode",
                                 "mode": "connectome_spiking"})
         p4 = s.tick(DT)
+        # Phase 2: first spiking entry is cold (no carried spike
+        # state) but warm-up pre-roll runs so motors do not flatline.
         self.assertFalse(p4["brain_state"]["state_carried"])
+        self.assertEqual(p4["brain_state"]["warmup_steps"], 120)
         self.assertEqual(p4["brain_state"]["steps_per_tick"], 20)
+        self.assertTrue(s.tick(DT)["brain_state"]["state_carried"])
+        # Switching back: rate state was PRESERVED, not reset
+        # (playtest Fix 2 -- mode switch must not flatline motors).
+        s.mutations.put_nowait({"type": "set_mode",
+                                "mode": "connectome_rate"})
+        p5 = s.tick(DT)
+        self.assertTrue(p5["brain_state"]["state_carried"])
+        self.assertEqual(p5["brain_state"]["warmup_steps"], 0)
+        s.mutations.put_nowait({"type": "set_mode",
+                                "mode": "connectome_spiking"})
         self.assertTrue(s.tick(DT)["brain_state"]["state_carried"])
         # Re-selecting the same mode is not a mode change: no reset.
         s.mutations.put_nowait({"type": "set_mode",

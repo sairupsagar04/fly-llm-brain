@@ -102,7 +102,7 @@ sensory seeds inside the subcircuit and mechanosensory / gustatory /
 thermosensory / hygrosensory modalities have no sensory neurons
 (both reported in /health `load_warnings`, not hidden).
 
-### Measured sensitivity (2026-12-28: before / after Fix 1, Phase 2)
+### Measured sensitivity (Phase 2: before / after Fix 1 2026-12-28; spiking + calibration table 2026-12-29)
 
 **Before** (max-per-action readout, inhibitory_gain 1.0, persistent
 30 ticks x 4 steps, gain 1.6, cruise tonic `vision_center=0.255`;
@@ -133,6 +133,36 @@ interface components exactly as every tick payload reports them
 | vision right strong | **-0.432** (-0.052 - 0.380) | 0.257 | 0.000 |
 | looming world channels | -0.201 (-0.201 + 0.000) | 0.800 | **0.789** (+0.239 + 0.550) |
 | looming pure (+tonic) | -0.193 (-0.193 + 0.000) | 0.617 | **0.792** (+0.242 + 0.550) |
+
+**Spiking mode, same protocol** (30 ticks x 20 LIF steps,
+inhibitory_gain 0.6, filtered; measured 2026-12-29, pinned by
+`tests/test_sensitivity.py`): cruise turn 0.000 / thrust 0.148 /
+escape 0.000; odor left turn **-0.451**, odor right **+0.500**;
+vision left **+0.380**, vision right **-0.429**; looming escape
+**0.644** with connectome turn component +0.333. Honesty: the
+2+2 DNa turn pools do not spike under odor/vision at calibrated
+gain, so spiking odor/vision turn is ~100% labelled interface
+term; the connectome's spiking contribution is thrust, looming
+turn/escape share and DNp01 spiking.
+
+**Calibration table** (all interface, none biology; source of
+truth `flybrain/decoder.py:calibration_info()`, also in /health
+`decoder_calibration`): population gains turn x4 / thrust x14 /
+escape x5 / walk x6 / proboscis x6; E/I inhibitory_gain 0.6 both
+modes (1.0: looming inhibits escape; 0.4: cruise false
+positives); bilateral coefficients odor_turn 0.5 (diff scale
+0.02, gate floor 0.15 span 0.25), vision_turn 0.38 (scale 0.25),
+vision_center_turn 0.9 (floor 0.45), looming_escape 0.55.
+Per-stimulus connectome-vs-interface split is the table above
+(rate) and `command_components` in every payload.
+
+**Mode switching (Phase 2, playtest Fix 2):** rate<->spiking
+switches preserve both modes' carried state and the command
+filter; a cold entry (session start, after reset, first spiking
+entry) pre-rolls warm-up steps on the current injection (rate
+32, spiking 120, reported as `brain_state.warmup_steps`) so
+motors do not flatline or ramp for seconds. Only `reset` clears
+brain state. Reflex/MLP remain browser-owned.
 
 Looming escape clears 0.3 filtered on tick 1 after onset in rate
 mode (0.488, 0.690, 0.761, 0.781) and spiking mode (0.390, 0.503,
