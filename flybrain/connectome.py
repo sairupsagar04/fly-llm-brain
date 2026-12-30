@@ -11,7 +11,7 @@ Real-data honesty rules carried over from v1 and strengthened:
   FlyWire export can be checked before any simulation result is trusted.
 """
 from __future__ import annotations
-import csv, json, math
+import base64, csv, gzip, io, json, math
 from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -193,7 +193,18 @@ def load_connectome(connections_csv, neurons_json, source_label="unknown",
         "warnings": [],
     }
     w_sum = 0.0
-    with open(connections_csv, newline="", encoding="utf-8-sig") as f:
+    if str(connections_csv).endswith(".gz.b64"):
+        # Base64-wrapped gzip CSV (text-safe for GitHub snapshot
+        # pushes, which reject binary files).
+        raw = base64.b64decode(Path(connections_csv).read_bytes())
+        _ctx = io.TextIOWrapper(gzip.GzipFile(fileobj=io.BytesIO(raw)),
+                                encoding="utf-8-sig", newline="")
+    elif str(connections_csv).endswith(".gz"):
+        _ctx = gzip.open(connections_csv, "rt", newline="",
+                         encoding="utf-8-sig")
+    else:
+        _ctx = open(connections_csv, newline="", encoding="utf-8-sig")
+    with _ctx as f:
         reader = csv.DictReader(f)
         if not reader.fieldnames: raise ValueError("connections.csv has no header")
         cols = {c.strip().lower(): c for c in reader.fieldnames if c}

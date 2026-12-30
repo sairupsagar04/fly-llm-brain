@@ -3,6 +3,7 @@ import argparse, json, sys
 from pathlib import Path
 from .ablations import run_ablation, top_pathways
 from .benchmarks import run_benchmarks
+from .brains import resolve_brain
 from .cache import load_connectome_cached
 from .config import load_config, load_presets
 from .connectome import load_connectome
@@ -17,17 +18,15 @@ ROOT = Path(__file__).resolve().parent.parent
 def main(argv=None):
     p = argparse.ArgumentParser(prog="flybrain", description="Fly Brain LLM: Ollama + connectome simulation")
     p.add_argument("scenario", nargs="*", help="environmental scenario text")
-    _fw = ROOT / "data-flywire"
-    _use_fw = (_fw / "connections.csv").exists()
-    p.add_argument("--connections", default=str(
-        _fw / "connections.csv" if _use_fw else ROOT / "data/connections.csv"),
-        help="default: real FlyWire v783 subcircuit (data-flywire/); "
-             "pass data/connections.csv for the synthetic sample")
-    p.add_argument("--neurons", default=str(
-        _fw / "neurons.json" if _use_fw else ROOT / "data/neurons.json"))
-    p.add_argument("--source-label", default=(
-        "FlyWire FAFB v783 subcircuit (CC BY-NC 4.0)" if _use_fw
-        else "SYNTHETIC SAMPLE (not FlyWire)"))
+    p.add_argument("--brain", choices=["flywire", "malecns"],
+                   default=None,
+                   help="default flywire (data-flywire/); malecns = "
+                        "MaleCNS v1.0 extract (data-malecns/); or "
+                        "FLYBRAIN_BRAIN env")
+    p.add_argument("--connections", default=None,
+                   help="custom connections CSV(.gz); with --neurons")
+    p.add_argument("--neurons", default=None)
+    p.add_argument("--source-label", default=None)
     p.add_argument("--steps", type=int, default=None,
                    help="default 12 (rate) / 60 (spiking)")
     p.add_argument("--normalize", choices=["post", "sqrt", "none"], default=None,
@@ -67,6 +66,11 @@ def main(argv=None):
     p.add_argument("--top-pathways", action="store_true",
                    help="print strongest contributing edges + top motor chain")
     args = p.parse_args(argv)
+    _spec = resolve_brain(args.brain, args.connections, args.neurons,
+                          args.source_label, root=ROOT)
+    args.connections, args.neurons = _spec["connections"], _spec["neurons"]
+    args.source_label = _spec["source_label"]
+    args.brain_source = _spec["brain_source"]
 
     try:
         cfg = load_config(args.config, overrides={

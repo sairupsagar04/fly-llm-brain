@@ -20,6 +20,14 @@ interprets the motor readout. No training — pre-defined synaptic weights only.
 > The old synthetic sample (108 neurons, `data/`) remains as a
 > labelled fallback: `--connections data/connections.csv
 > --neurons data/neurons.json --source-label "SYNTHETIC SAMPLE"`.
+> **MaleCNS (opt-in, Phase 6):** a real MaleCNS v1.0 male-CNS
+> subcircuit (7,998 neurons / 327,173 edges, CC BY 4.0) ships in
+> `data-malecns/`; select with `--brain malecns` or
+> `FLYBRAIN_BRAIN=malecns`. It is **not the default**: sensitivity
+> parity vs FlyWire failed 2026-12-30 (cruise escape false positive
+> 0.791 from tonic DNp01 hub drive; spiking 60-116 ms/tick over the
+> 55 ms budget). FlyWire remains default until per-brain calibration
+> + spiking optimisation pass the gate. See UPGRADE_PLAN Phase 6.
 > If Ollama is unreachable, a keyword/template fallback runs and is labelled
 > `keyword_fallback_not_llm` / `template_fallback_not_llm` in every output.
 

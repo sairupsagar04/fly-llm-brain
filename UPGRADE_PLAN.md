@@ -348,3 +348,17 @@ is the default; CC BY-NC blocks commercial use of FlyWire data.
 Needs Arc's hands: start Ollama + backend for Phase 3, visual verdicts
 + screenshots (VM WebGL unreliable), fps check on his RTX 3050,
 feather download if Phase 6 approved.
+
+
+Phase 6 execution (30 Dec 2026): MaleCNS traced-only + annotations +
+transmitters + optic-columns downloaded outside repo, MD5s verified
+against GCS. Extract shipped data-malecns/ 7,998n/327,173e (>=5 syn,
+3.1 MB), selectable --brain/FLYBRAIN_BRAIN, FlyWire default.
+PARITY FAILED, default NOT switched: rate cruise escape 0.791
+(FlyWire 0.000; DNp01 pool mean 0.158 tonic), odor/vision turn signs
+correct, looming escape 1.000; spiking cruise escape 0.831 and
+60-116 ms/tick (budget 55.6). Inhibitory-gain sweep 0.6-2.0 does
+not fix cruise escape without killing thrust -- needs per-brain
+escape baseline/gain calibration (measured, labelled) + spiking
+optimisation (vectorise/prune) before re-running gate. Foma absent
+in MaleCNS annotations, reported not invented.

@@ -131,9 +131,13 @@ CALIBRATION_KIND = "population_mean_interface_calibration_not_biology"
 INTERFACE_KIND = "interface_not_connectome_not_biology"
 
 
-def calibration_info() -> dict:
+def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
     """Phase 2 calibration constants for /health + tick payload."""
     return {
+        "brain_source": brain_source,
+        "calibration_basis": calibration_basis or (
+            "measured_on_flywire_extract" if brain_source == "flywire"
+            else "flywire_gains_shared_until_malecns_parity"),
         "kind": CALIBRATION_KIND,
         "readout": "population_mean_per_action (max-per-action kept "
                    "as motor_raw for audit)",

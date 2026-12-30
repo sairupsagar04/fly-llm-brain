@@ -55,6 +55,7 @@ from .decoder import (EXCITATORY_GAIN, RATE_INHIBITORY_GAIN,
                       SPIKING_INHIBITORY_GAIN, CommandFilter,
                       calibration_info, decode_calibrated, filter_info,
                       pathways_payload)
+from .brains import resolve_brain
 from .llm_provider import make_llm_client
 from .spiking import simulate_spiking
 from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
@@ -177,7 +178,12 @@ def persistent_state_info() -> dict:
 
 def health_payload(conn, client, llm_available, normalize="post",
                    tick_stats: TickStats | None = None,
-                   llm_provider: str | None = None) -> dict:
+                   llm_provider: str | None = None,
+                   brain_spec: dict | None = None) -> dict:
+    spec = brain_spec or {}
+    brain_source = spec.get("brain_source") or conn.load_report.get(
+        "brain_source", "flywire" if "FlyWire" in conn.source_label
+        else "custom")
     """Full /health body. Pure function so tests need no FastAPI."""
     warnings = load_warnings(conn)
     return {
@@ -187,7 +193,8 @@ def health_payload(conn, client, llm_available, normalize="post",
                     else TickStats().snapshot()),
         "load_warnings": warnings,
         "decoder_filter": filter_info(),
-        "decoder_calibration": calibration_info(),
+        "decoder_calibration": calibration_info(
+            brain_source, spec.get("calibration_basis")),
         "persistent_state": persistent_state_info(),
         "collision": {
             "kind": "spread_positional_correction_plus_impulse",
@@ -205,12 +212,16 @@ def health_payload(conn, client, llm_available, normalize="post",
             "unreachable_motor_neurons":
                 warnings["unreachable_motor_neurons"],
             "missing_modalities": warnings["missing_modalities"],
-            "license": ("CC BY-NC 4.0 -- FlyWire Consortium, "
-                        "non-commercial use only; see DATA_LICENSE.md"
-                        if "FlyWire" in conn.source_label else None),
-            "attribution": ("FlyWire FAFB v783 (Dorkenwald et al. "
-                            "2024; Schlegel et al. 2024 annotations)"
-                            if "FlyWire" in conn.source_label else None),
+            "brain_source": brain_source,
+            "calibration_basis": spec.get("calibration_basis"),
+            "license": spec.get("license") or (
+                "CC BY-NC 4.0 -- FlyWire Consortium, "
+                "non-commercial use only; see DATA_LICENSE.md"
+                if brain_source == "flywire" else None),
+            "attribution": spec.get("attribution") or (
+                "FlyWire FAFB v783 (Dorkenwald et al. "
+                "2024; Schlegel et al. 2024 annotations)"
+                if brain_source == "flywire" else None),
         },
         # Generic provider block (ollama = local, inferway = hosted
         # free lane).  "ollama" kept as a legacy alias for older
@@ -646,23 +657,17 @@ class Session:
 
 def create_app(connections=None, neurons=None, source_label=None,
                normalize="post", ollama_host=None, model=None,
-               use_llm=True, llm_provider=None):
+               use_llm=True, llm_provider=None, brain=None):
     from fastapi import FastAPI, WebSocket, WebSocketDisconnect
     from fastapi.middleware.cors import CORSMiddleware
-    # Default brain: the real FlyWire FAFB v783 subcircuit extract
-    # (data-flywire/, CC BY-NC 4.0) when present; the labelled
-    # synthetic sample (data/) is the fallback / --connections override.
-    flywire = ROOT / "data-flywire"
-    use_flywire = connections is None and (flywire / "connections.csv").exists()
-    conn = load_connectome(
-        connections or str(flywire / "connections.csv" if use_flywire
-                           else ROOT / "data/connections.csv"),
-        neurons or str(flywire / "neurons.json" if use_flywire
-                       else ROOT / "data/neurons.json"),
-        source_label=source_label or (
-            "FlyWire FAFB v783 subcircuit (CC BY-NC 4.0)" if use_flywire
-            else "SYNTHETIC SAMPLE (not FlyWire)"),
-        normalize=normalize)
+    # Brain selection (Phase 6): default FlyWire; MaleCNS opt-in via
+    # brain= / --brain / FLYBRAIN_BRAIN until parity passes.
+    spec = resolve_brain(brain, connections, neurons, source_label,
+                         root=ROOT)
+    conn = load_connectome(spec["connections"], spec["neurons"],
+                           source_label=spec["source_label"],
+                           normalize=normalize)
+    conn.load_report["brain_source"] = spec["brain_source"]
     # LLM_PROVIDER env selects ollama (local default) | inferway
     # (hosted free lane, key from INFERWAY_API_KEY host env only) |
     # none.  Inferway selected without a key -> client None ->
@@ -693,7 +698,8 @@ def create_app(connections=None, neurons=None, source_label=None,
             health_cache["at"] = now
         return health_payload(conn, client, health_cache["llm"],
                               normalize=normalize, tick_stats=tick_stats,
-                              llm_provider=configured_provider)
+                              llm_provider=configured_provider,
+                              brain_spec=spec)
 
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
@@ -739,6 +745,9 @@ def main(argv=None):
     p.add_argument("--connections", default=None)
     p.add_argument("--neurons", default=None)
     p.add_argument("--source-label", default=None)
+    p.add_argument("--brain", choices=["flywire", "malecns"],
+                   default=None,
+                   help="default flywire; or FLYBRAIN_BRAIN env")
     p.add_argument("--normalize", choices=["post", "sqrt", "none"],
                    default="post")
     p.add_argument("--no-llm", action="store_true",
@@ -750,7 +759,7 @@ def main(argv=None):
     import uvicorn
     app = create_app(args.connections, args.neurons, args.source_label,
                      args.normalize, use_llm=not args.no_llm,
-                     llm_provider=args.llm_provider)
+                     llm_provider=args.llm_provider, brain=args.brain)
     uvicorn.run(app, host=args.host, port=args.port)
 
 
