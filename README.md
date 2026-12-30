@@ -301,13 +301,27 @@ min 280px), solid lab panels, 1px borders, monospace telemetry, no
 glassmorphism/blur.
 
 **Open outdoor world** (replaces the indoor box): rolling meadow terrain
-with vertex-colour grass, gradient sky dome, fog, sun + shadows, 800
-instanced grass tufts + 140 instanced blooms, swaying bushes/trees/flowers,
+with procedural canvas PBR textures (ground/bark/rock albedo+normal+
+roughness, zero downloads), gradient sky dome, fog, sun + shadows,
+9k-24k instanced wind-swayed grass blades (count follows adaptive-DPR
+tier) + 650 instanced blooms, background instanced tree/bush/rock ring,
+reflective pond, PMREM environment lighting, ACES tonemapping,
+swaying bushes/trees/flowers,
 drifting pollen, fence posts, rocks, branches. Click terrain (Place
 Food / Place Obstacle / Place Threat modes) to drop fruit-slice food with a
 wind-drifted odor plume, natural obstacles, or a looming predator swoop
 (with ground shadow). Cameras: Follow Fly (chase, default), Free Orbit,
 Fly-Eye POV.
+
+**Procedural Drosophila** (no Blender/GLB): faceted compound eyes
+(hexagonal ommatidia albedo+normal, clearcoat), ocelli, antennae with
+feathery arista, proboscis, bristled thorax, banded 6-segment abdomen,
+halteres oscillating antiphase to the wings, veined translucent wings
+(flap driven by thrust/wing_speed, blur sector at speed, folded at
+rest), 6 jointed legs (tripod gait landed, streamlined tuck in
+flight), bank from turn rate, escape flash from the escape motor
+channel. Morphology/animation math is pure and unit-tested
+(`src/sim/flyMorphology.ts`).
 
 **Autonomous behaviour** (`src/sim/engine.ts`, pure/headless-testable):
 7 analytic compound-eye rays (ray-vs-cylinder, never raycasting

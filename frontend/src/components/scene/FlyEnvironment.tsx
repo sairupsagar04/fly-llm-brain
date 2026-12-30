@@ -20,6 +20,9 @@ import {
 } from '../../sim/placement'
 import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
 import { DPR_TIERS, initialQuality, nextQuality } from '../../sim/quality'
+import { grassCountForTier } from '../../sim/flyMorphology'
+import { barkTextures, groundTextures, rockTextures } from './proceduralTextures'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
 const EPISODE_SECONDS = 26
 
@@ -269,7 +272,7 @@ function Sky() {
 function Terrain() {
   const placeAt = useSimStore(s => s.placeAt)
   const geo = useMemo(() => {
-    const g = new THREE.PlaneGeometry(110, 110, 76, 76)
+    const g = new THREE.PlaneGeometry(110, 110, 160, 160)
     g.rotateX(-Math.PI / 2)
     const pos = g.attributes.position as THREE.BufferAttribute
     const colors = new Float32Array(pos.count * 3)
@@ -313,7 +316,8 @@ function Terrain() {
   return (
     <mesh geometry={geo} receiveShadow onClick={onClick}
       onPointerMove={onPointerMove} onPointerOut={onPointerOut}>
-      <meshStandardMaterial vertexColors roughness={1} />
+      <meshStandardMaterial vertexColors roughness={1}
+        {...groundTextures()} normalScale={new THREE.Vector2(0.55, 0.55)} />
     </mesh>
   )
 }
@@ -412,58 +416,229 @@ function PlacementGhost() {
   )
 }
 
-/** Instanced grass tufts + flower heads — one draw call each. */
-function GroundCover() {
+/**
+ * Instanced grass blades (cross-quad tapered blades, wind vertex
+ * shader, one draw call) + flower heads. Blade count follows the
+ * adaptive-DPR tier — quality scaling sheds grass before pixels.
+ */
+function grassBladeGeometry() {
+  // two crossed tapered quads, base at y=0, tip y=1, uv.y = height
+  const pos: number[] = [], uv: number[] = [], idx: number[] = []
+  const quad = (ax: number, az: number) => {
+    const base = pos.length / 3
+    const w = 0.035
+    pos.push(-ax * w, 0, -az * w, ax * w, 0, az * w, ax * w * 0.25, 1, az * w * 0.25, -ax * w * 0.25, 1, -az * w * 0.25)
+    uv.push(0, 0, 1, 0, 1, 1, 0, 1)
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3)
+  }
+  quad(1, 0); quad(0, 1)
+  const g = new THREE.BufferGeometry()
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2))
+  g.setIndex(idx)
+  g.computeVertexNormals()
+  return g
+}
+
+function GroundCover({ tier }: { tier: number }) {
   const grass = useRef<THREE.InstancedMesh>(null!)
   const blooms = useRef<THREE.InstancedMesh>(null!)
+  const stems = useRef<THREE.InstancedMesh>(null!)
+  const maxGrass = grassCountForTier(2)
   const { grassData, bloomData } = useMemo(() => {
     const rng = mulberry32(1234)
     const grassData: { p: Vec3; s: number; r: number; c: THREE.Color }[] = []
-    for (let i = 0; i < 800; i++) {
-      const a = rng() * Math.PI * 2, r = 1.6 + Math.sqrt(rng()) * 36
+    for (let i = 0; i < maxGrass; i++) {
+      const a = rng() * Math.PI * 2, r = 1.2 + Math.pow(rng(), 0.62) * 38
       const x = Math.cos(a) * r, z = Math.sin(a) * r
       grassData.push({
-        p: [x, terrainHeight(x, z), z], s: 0.55 + rng() * 0.8, r: rng() * Math.PI,
-        c: new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.5, 0.3 + rng() * 0.16),
+        p: [x, terrainHeight(x, z) - 0.02, z],
+        s: 0.30 + rng() * 0.42, r: rng() * Math.PI,
+        c: new THREE.Color().setHSL(0.27 + rng() * 0.06, 0.52, 0.26 + rng() * 0.18),
       })
     }
     const bloomData: { p: Vec3; c: THREE.Color }[] = []
-    const palette = ['#e8e3f2', '#f2c14e', '#d96c8a', '#ffffff']
-    for (let i = 0; i < 140; i++) {
-      const a = rng() * Math.PI * 2, r = 2 + Math.sqrt(rng()) * 26
+    const palette = ['#e8e3f2', '#f2c14e', '#d96c8a', '#ffffff', '#b48ce0']
+    for (let i = 0; i < 650; i++) {
+      const a = rng() * Math.PI * 2, r = 2 + Math.sqrt(rng()) * 30
       const x = Math.cos(a) * r, z = Math.sin(a) * r
-      bloomData.push({ p: [x, terrainHeight(x, z) + 0.32 + rng() * 0.15, z], c: new THREE.Color(palette[i % 4]) })
+      bloomData.push({ p: [x, terrainHeight(x, z) + 0.30 + rng() * 0.18, z], c: new THREE.Color(palette[i % 5]) })
     }
     return { grassData, bloomData }
+  }, [maxGrass])
+  const bladeGeo = useMemo(grassBladeGeometry, [])
+  const grassMat = useMemo(() => {
+    const m = new THREE.MeshStandardMaterial({
+      roughness: 0.95, side: THREE.DoubleSide,
+    })
+    m.onBeforeCompile = shader => {
+      shader.uniforms.uTime = { value: 0 }
+      m.userData.shader = shader
+      shader.vertexShader = 'uniform float uTime;\n' + shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           float swayPhase = instanceMatrix[3][0] * 0.55 + instanceMatrix[3][2] * 0.42;
+         #else
+           float swayPhase = 0.0;
+         #endif
+         float bend = clamp(position.y, 0.0, 1.0); bend *= bend;
+         transformed.x += (sin(uTime * 1.7 + swayPhase) * 0.055 + 0.035) * bend;
+         transformed.z += cos(uTime * 1.3 + swayPhase * 1.3) * 0.035 * bend;`)
+    }
+    return m
   }, [])
+  useFrame(({ clock }) => {
+    const sh = grassMat.userData.shader as { uniforms: { uTime: { value: number } } } | undefined
+    if (sh) sh.uniforms.uTime.value = clock.elapsedTime
+  })
   useEffect(() => {
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
+    const v = new THREE.Vector3(), sc = new THREE.Vector3()
     grassData.forEach((d, i) => {
       e.set(0, d.r, 0); q.setFromEuler(e)
-      m.compose(new THREE.Vector3(d.p[0], d.p[1] + 0.13 * d.s, d.p[2]), q, new THREE.Vector3(d.s, d.s, d.s * 0.32))
+      v.set(d.p[0], d.p[1], d.p[2]); sc.set(d.s * 1.7, d.s, d.s * 1.7)
+      m.compose(v, q, sc)
       grass.current.setMatrixAt(i, m)
       grass.current.setColorAt(i, d.c)
     })
     grass.current.instanceMatrix.needsUpdate = true
     if (grass.current.instanceColor) grass.current.instanceColor.needsUpdate = true
     bloomData.forEach((d, i) => {
-      m.compose(new THREE.Vector3(...d.p), new THREE.Quaternion(), new THREE.Vector3(1, 1, 1))
+      q.identity(); v.set(d.p[0], d.p[1], d.p[2]); sc.set(1, 0.72, 1)
+      m.compose(v, q, sc)
       blooms.current.setMatrixAt(i, m)
       blooms.current.setColorAt(i, d.c)
+      v.set(d.p[0], d.p[1] - 0.17, d.p[2]); sc.set(1, 1, 1)
+      m.compose(v, q, sc)
+      stems.current.setMatrixAt(i, m)
     })
     blooms.current.instanceMatrix.needsUpdate = true
+    stems.current.instanceMatrix.needsUpdate = true
     if (blooms.current.instanceColor) blooms.current.instanceColor.needsUpdate = true
   }, [grassData, bloomData])
+  useEffect(() => { grass.current.count = grassCountForTier(tier) }, [tier])
   return <>
-    <instancedMesh ref={grass} args={[undefined, undefined, grassData.length]} frustumCulled={false}>
-      <coneGeometry args={[0.17, 0.3, 4]} />
-      <meshStandardMaterial roughness={1} />
+    <instancedMesh ref={grass} args={[bladeGeo, grassMat, maxGrass]} frustumCulled={false} />
+    <instancedMesh ref={stems} args={[undefined, undefined, bloomData.length]} frustumCulled={false}>
+      <cylinderGeometry args={[0.008, 0.012, 0.34, 5]} />
+      <meshStandardMaterial color="#3f7038" roughness={0.95} />
     </instancedMesh>
     <instancedMesh ref={blooms} args={[undefined, undefined, bloomData.length]} frustumCulled={false}>
-      <sphereGeometry args={[0.045, 7, 5]} />
-      <meshStandardMaterial roughness={0.7} />
+      <sphereGeometry args={[0.05, 8, 6]} />
+      <meshStandardMaterial roughness={0.65} />
     </instancedMesh>
   </>
+}
+
+/**
+ * Background meadow depth (layer 1/4): instanced trees, bushes and
+ * rocks in a ring beyond the play area — silhouette depth without
+ * per-object draw calls. Trunk/canopy/bush/rock = 4 draw calls.
+ */
+function BackgroundMeadow() {
+  const trunks = useRef<THREE.InstancedMesh>(null!)
+  const canopies = useRef<THREE.InstancedMesh>(null!)
+  const bushes = useRef<THREE.InstancedMesh>(null!)
+  const rocks = useRef<THREE.InstancedMesh>(null!)
+  const data = useMemo(() => {
+    const rng = mulberry32(60606)
+    const place = (n: number, rMin: number, rMax: number) =>
+      Array.from({ length: n }, () => {
+        const a = rng() * Math.PI * 2, r = rMin + rng() * (rMax - rMin)
+        const x = Math.cos(a) * r, z = Math.sin(a) * r
+        return { x, z, y: terrainHeight(x, z), s: 0.8 + rng() * 0.9, rot: rng() * 6.28,
+          c: new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.42, 0.24 + rng() * 0.13) }
+      })
+    return {
+      trees: place(64, 24, 52), bushes: place(130, 15, 46), rocks: place(90, 9, 44),
+    }
+  }, [])
+  const canopyGeo = useMemo(() => {
+    const g = new THREE.IcosahedronGeometry(1, 2)
+    const pos = g.attributes.position as THREE.BufferAttribute
+    const rng = mulberry32(31337)
+    const v = new THREE.Vector3()
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i)
+      const n = 1 + (Math.sin(v.x * 5.1) + Math.cos(v.y * 4.3 + v.z * 3.7)) * 0.09 + (rng() - 0.5) * 0.05
+      v.multiplyScalar(n)
+      pos.setXYZ(i, v.x, v.y * 0.88, v.z)
+    }
+    g.computeVertexNormals()
+    return g
+  }, [])
+  useEffect(() => {
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler()
+    const v = new THREE.Vector3(), sc = new THREE.Vector3()
+    data.trees.forEach((d, i) => {
+      e.set(0, d.rot, 0); q.setFromEuler(e)
+      v.set(d.x, d.y + 1.5 * d.s, d.z); sc.set(d.s, d.s, d.s)
+      m.compose(v, q, sc); trunks.current.setMatrixAt(i, m)
+      v.set(d.x, d.y + (3.0 + 1.1) * d.s, d.z); sc.set(1.7 * d.s, 1.9 * d.s, 1.7 * d.s)
+      m.compose(v, q, sc); canopies.current.setMatrixAt(i, m)
+      canopies.current.setColorAt(i, d.c)
+    })
+    data.bushes.forEach((d, i) => {
+      e.set(0, d.rot, 0); q.setFromEuler(e)
+      v.set(d.x, d.y + 0.42 * d.s, d.z); sc.set(0.85 * d.s, 0.62 * d.s, 0.85 * d.s)
+      m.compose(v, q, sc); bushes.current.setMatrixAt(i, m)
+      bushes.current.setColorAt(i, d.c)
+    })
+    data.rocks.forEach((d, i) => {
+      e.set(d.rot, d.rot * 1.7, 0.2); q.setFromEuler(e)
+      v.set(d.x, d.y + 0.10 * d.s, d.z); sc.set(0.4 * d.s, 0.28 * d.s, 0.36 * d.s)
+      m.compose(v, q, sc); rocks.current.setMatrixAt(i, m)
+    })
+    for (const mesh of [trunks, canopies, bushes, rocks]) {
+      mesh.current.instanceMatrix.needsUpdate = true
+      if (mesh.current.instanceColor) mesh.current.instanceColor.needsUpdate = true
+    }
+  }, [data])
+  return <>
+    <instancedMesh ref={trunks} args={[undefined, undefined, data.trees.length]}
+      frustumCulled={false} castShadow>
+      <cylinderGeometry args={[0.16, 0.30, 3.0, 7]} />
+      <meshStandardMaterial {...barkTextures()} roughness={0.95} />
+    </instancedMesh>
+    <instancedMesh ref={canopies} args={[canopyGeo, undefined, data.trees.length]}
+      frustumCulled={false} castShadow>
+      <meshStandardMaterial roughness={1} flatShading />
+    </instancedMesh>
+    <instancedMesh ref={bushes} args={[canopyGeo, undefined, data.bushes.length]}
+      frustumCulled={false} castShadow>
+      <meshStandardMaterial roughness={1} flatShading />
+    </instancedMesh>
+    <instancedMesh ref={rocks} args={[undefined, undefined, data.rocks.length]}
+      frustumCulled={false} castShadow receiveShadow>
+      <dodecahedronGeometry args={[1, 0]} />
+      <meshStandardMaterial {...rockTextures()} roughness={0.95} flatShading />
+    </instancedMesh>
+  </>
+}
+
+/** Reflective pond disc in a terrain hollow (env reflection, layer 2). */
+function Pond() {
+  const x = -13, z = 9
+  return <mesh position={[x, terrainHeight(x, z) + 0.06, z]} rotation={[-Math.PI / 2, 0, 0]}
+    receiveShadow>
+    <circleGeometry args={[3.4, 36]} />
+    <meshPhysicalMaterial color="#3d6e7e" roughness={0.08} metalness={0.1}
+      clearcoat={0.8} transparent opacity={0.92} />
+  </mesh>
+}
+
+/** PMREM environment for PBR reflections (generated, no download). */
+function EnvLighting() {
+  const { gl, scene } = useThree()
+  useEffect(() => {
+    const pmrem = new THREE.PMREMGenerator(gl)
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
+    scene.environment = env
+    scene.environmentIntensity = 0.38
+    return () => { scene.environment = null; env.dispose(); pmrem.dispose() }
+  }, [gl, scene])
+  return null
 }
 
 /** Drifting pollen motes in sunlight. */
@@ -522,14 +697,14 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
     <mesh position={[x, y + o.height * 0.38, z]} scale={[1, o.height / (o.radius * 1.6), 0.85]}
       rotation={[0.2, o.id * 1.3, 0.1]} castShadow receiveShadow>
       <dodecahedronGeometry args={[o.radius, 0]} />
-      <meshStandardMaterial color="#8d9291" roughness={0.95} flatShading />
+      <meshStandardMaterial {...rockTextures()} roughness={0.95} flatShading />
     </mesh>
   )
   if (o.kind === 'post') return (
     <group position={[x, y, z]}>
       <mesh position={[0, o.height / 2, 0]} castShadow>
         <cylinderGeometry args={[0.07, 0.09, o.height, 8]} />
-        <meshStandardMaterial color="#7a5c3e" roughness={0.9} />
+        <meshStandardMaterial {...barkTextures()} roughness={0.92} />
       </mesh>
       <mesh position={[0, o.height * 0.72, 0]} rotation={[0, 0.35, Math.PI / 2]} castShadow>
         <cylinderGeometry args={[0.03, 0.03, 1.45, 6]} />
@@ -546,7 +721,7 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
       <mesh position={[0, 0.075, 0]} rotation={[0, 0, Math.PI / 2 - 0.029]}
         castShadow receiveShadow>
         <cylinderGeometry args={[0.05, 0.1, 1.7, 7]} />
-        <meshStandardMaterial color="#6b4e33" roughness={0.95} />
+        <meshStandardMaterial {...barkTextures()} roughness={0.95} />
       </mesh>
       <mesh position={[0.35, 0.16, 0.08]} rotation={[0.5, 0, -0.9]} castShadow>
         <cylinderGeometry args={[0.02, 0.035, 0.55, 6]} />
@@ -588,7 +763,7 @@ function ObstacleMesh({ o }: { o: Obstacle }) {
     <group position={[x, y, z]}>
       <mesh position={[0, o.height * 0.32, 0]} castShadow>
         <cylinderGeometry args={[o.radius * 0.5, o.radius * 0.85, o.height * 0.72, 8]} />
-        <meshStandardMaterial color="#6b4e33" roughness={0.95} />
+        <meshStandardMaterial {...barkTextures()} roughness={0.95} />
       </mesh>
       <SwayGroup id={o.id} position={[0, o.height * 0.72, 0]}>
         {[[0, 0.75, 0, 1.05], [0.65, 0.38, 0.22, 0.75], [-0.6, 0.45, -0.18, 0.8], [0.1, 1.3, -0.15, 0.72]].map((b, i) => (
@@ -862,7 +1037,7 @@ export default function FlyEnvironment() {
   const lightOn = useSimStore(s => s.lightOn)
   useEffect(() => { document.title = 'Fly-LLM-Brain — outdoor Drosophila simulator' }, [])
   return (
-    <Canvas shadows dpr={dpr} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
+    <Canvas shadows dpr={dpr} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}>
       <fog attach="fog" args={['#cfe0e4', 38, 105]} />
       <Sky />
       <ambientLight intensity={lightOn ? 0.55 : 0.3} />
@@ -870,7 +1045,10 @@ export default function FlyEnvironment() {
       <SunRig lightOn={lightOn} />
       <Terrain />
       <PlacementGhost />
-      <GroundCover />
+      <GroundCover tier={Math.max(0, DPR_TIERS.indexOf(dpr as typeof DPR_TIERS[number]))} />
+      <BackgroundMeadow />
+      <Pond />
+      <EnvLighting />
       <Pollen />
       {obstacles.map((o, i) => <ObstacleMesh key={`${o.id}-${i}`} o={o} />)}
       {foods.map((f, i) => <FoodMesh key={`${f.id}-${i}`} id={f.id} pos={f.pos} />)}
