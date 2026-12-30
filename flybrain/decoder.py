@@ -129,6 +129,41 @@ BILATERAL_COEFFICIENTS = {
 }
 CALIBRATION_KIND = "population_mean_interface_calibration_not_biology"
 INTERFACE_KIND = "interface_not_connectome_not_biology"
+# Phase 6 MaleCNS escape calibration (measured 2026-12-30, interface
+# calibration NOT biology). Protocol: persistent ticks on the shipped
+# MaleCNS extract, cruise channels {vision_center: 0.255}, ticks
+# 20-119 of 120, inhibitory_gain 0.6, 4 rate steps / 20 LIF steps per
+# tick. Escape-pool (DNp01, 2 neurons) population mean in cruise:
+# rate 0.158280 (sd 0.000013), spiking 0.149167 (sd 0.042971,
+# discrete spike-count readout). The DNp01 pool is tonically driven
+# by cruise vision on this extract, so the FlyWire escape gain (5.0,
+# no baseline) read cruise escape 0.791 rate / ~0.83 spiking -- a
+# false-positive escape with no threat. MaleCNS therefore subtracts
+# the measured per-mode cruise baseline before scaling:
+#   escape_connectome = 1.1 * (population_mean - cruise_baseline)
+# Gain 1.1 measured against the same protocol: looming population
+# mean 0.521383 rate / 0.556667 spiking -> connectome escape
+# +0.399/+0.448 (plus the labelled +0.55 interface looming term);
+# vision-only 0.236197/0.264167 -> +0.086/+0.127 (small, no cruise
+# false positive); odor ~0.157 -> ~0. FlyWire calibration is
+# unchanged (its cruise escape population mean is <= 0, no baseline
+# needed). Re-derive with tools/measure_escape_baseline.py if the
+# extract or gains change.
+MALECNS_ESCAPE_CALIBRATION = {
+    "kind": "measured_cruise_baseline_subtraction_interface_"
+            "calibration_not_biology",
+    "baseline_population_mean": {"rate": 0.1583, "spiking": 0.1492},
+    "gain": 1.1,
+    "formula": "escape_connectome = gain * (escape_jump population "
+               "mean - cruise_baseline[mode])",
+    "protocol": "MaleCNS extract, cruise {vision_center: 0.255}, "
+                "persistent ticks 20-119/120, inhibitory_gain 0.6; "
+                "rate baseline 0.158280 sd 0.000013, spiking "
+                "0.149167 sd 0.042971; looming mean 0.521383 rate / "
+                "0.556667 spiking, vision-only 0.236197/0.264167. "
+                "Measured 2026-12-30; re-derive via "
+                "tools/measure_escape_baseline.py.",
+}
 
 
 def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
@@ -137,7 +172,17 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
         "brain_source": brain_source,
         "calibration_basis": calibration_basis or (
             "measured_on_flywire_extract" if brain_source == "flywire"
-            else "flywire_gains_shared_until_malecns_parity"),
+            else "measured_on_malecns_extract_cruise_escape_baseline"
+            if brain_source == "malecns"
+            else "custom_unmeasured"),
+        "escape_calibration": (
+            dict(MALECNS_ESCAPE_CALIBRATION)
+            if brain_source == "malecns" else {
+                "kind": "population_gain_no_baseline",
+                "gain": POPULATION_GAINS["escape"],
+                "formula": "escape_connectome = gain * escape_jump "
+                           "population mean",
+            }),
         "kind": CALIBRATION_KIND,
         "readout": "population_mean_per_action (max-per-action kept "
                    "as motor_raw for audit)",
@@ -197,7 +242,9 @@ def decode_motor(motor: dict) -> dict:
     }
 
 
-def decode_calibrated(population: dict, channels: dict) -> dict:
+def decode_calibrated(population: dict, channels: dict,
+                      brain_source: str = "flywire",
+                      mode: str = "rate") -> dict:
     """Population-mean readout + labelled interface terms -> commands.
 
     ``population`` is ``motor_population_readout`` (mean per action);
@@ -217,7 +264,21 @@ def decode_calibrated(population: dict, channels: dict) -> dict:
     # Connectome components: opponent differences of population means.
     turn_conn = gains["turn"] * (g("turn_right") - g("turn_left"))
     thrust_conn = gains["thrust"] * (g("flight") - g("stop"))
-    escape_conn = gains["escape"] * g("escape_jump")
+    # MaleCNS: subtract the measured per-mode cruise baseline of the
+    # tonically-driven DNp01 pool before scaling (see
+    # MALECNS_ESCAPE_CALIBRATION). This is interface calibration of
+    # the readout, not a connectome change and not biology; the raw
+    # population mean, baseline and gain ride the components payload.
+    if brain_source == "malecns":
+        mode_key = "spiking" if "spiking" in str(mode) else "rate"
+        escape_baseline = MALECNS_ESCAPE_CALIBRATION[
+            "baseline_population_mean"][mode_key]
+        escape_gain = MALECNS_ESCAPE_CALIBRATION["gain"]
+    else:
+        mode_key = "spiking" if "spiking" in str(mode) else "rate"
+        escape_baseline = 0.0
+        escape_gain = gains["escape"]
+    escape_conn = escape_gain * (g("escape_jump") - escape_baseline)
     walk = _clamp(gains["walk"] * g("walk"), 0.0, 1.0)
     proboscis = _clamp(gains["proboscis_extend"]
                        * g("proboscis_extend"), 0.0, 1.0)
@@ -279,6 +340,15 @@ def decode_calibrated(population: dict, channels: dict) -> dict:
             },
             "escape": {
                 "connectome": escape_conn,
+                "population_mean": g("escape_jump"),
+                "baseline_subtracted": escape_baseline,
+                "gain": escape_gain,
+                "calibration_kind": (
+                    MALECNS_ESCAPE_CALIBRATION["kind"]
+                    if brain_source == "malecns"
+                    else "population_gain_no_baseline"),
+                "brain_source": brain_source,
+                "mode": mode_key,
                 "interface_looming": escape_looming,
                 "interface_total": escape_looming,
                 "pre_clamp_total": escape_pre,

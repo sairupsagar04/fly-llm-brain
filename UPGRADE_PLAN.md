@@ -362,3 +362,21 @@ not fix cruise escape without killing thrust -- needs per-brain
 escape baseline/gain calibration (measured, labelled) + spiking
 optimisation (vectorise/prune) before re-running gate. Foma absent
 in MaleCNS annotations, reported not invented.
+
+Phase 6 calibration + parity pass (30 Dec 2026): per-brain escape
+baseline measured on MaleCNS cruise distribution (persistent ticks
+20-119/120, vision_center 0.255, inhibitory_gain 0.6): DNp01 pool
+population mean rate 0.158280 (sd 0.000013), spiking 0.149167
+(sd 0.042971). Decoder subtracts per-mode baseline, gain 1.1
+(looming pop 0.521/0.557 -> connectome escape +0.399/+0.448 plus
+labelled +0.55 interface term; vision-only +0.086/+0.127). Labelled
+interface calibration not biology in payload/health/README;
+re-derive via tools/measure_escape_baseline.py. Spiking vectorised
+numpy/scipy CSR matvec (same LIF rule, stdlib fallback, engine in
+params): tick medians VM rate ~3.5 ms, spiking ~17 ms vs 55.6 ms
+budget (was 60-116 ms). Parity re-run both brains/modes: MaleCNS
+rate cruise escape 0.000 looming 0.949 odor -0.522/+0.480 vision
++0.381/-0.410; spiking cruise 0.015 looming 0.982 signs preserved.
+Gate passed -> default switched to MaleCNS (CC BY), FlyWire
+selectable --brain flywire rollback. Interface term still carries
+most steering sign/magnitude; connectome does not steer alone.

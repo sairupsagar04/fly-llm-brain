@@ -182,8 +182,8 @@ def health_payload(conn, client, llm_available, normalize="post",
                    brain_spec: dict | None = None) -> dict:
     spec = brain_spec or {}
     brain_source = spec.get("brain_source") or conn.load_report.get(
-        "brain_source", "flywire" if "FlyWire" in conn.source_label
-        else "custom")
+        "brain_source", "malecns" if "MaleCNS" in conn.source_label
+        else "flywire" if "FlyWire" in conn.source_label else "custom")
     """Full /health body. Pure function so tests need no FastAPI."""
     warnings = load_warnings(conn)
     return {
@@ -258,6 +258,13 @@ class Session:
         # deliberately NOT reset by the reset mutation, so a client
         # interpolation buffer can never see sequence go backwards.
         self.seq = 0
+        # Brain source drives per-brain decoder calibration (Phase 6
+        # MaleCNS cruise escape baseline). create_app stamps it into
+        # load_report; direct Session use defaults to FlyWire gains.
+        self.brain_source = conn.load_report.get(
+            "brain_source",
+            "malecns" if "MaleCNS" in conn.source_label
+            else "flywire" if "FlyWire" in conn.source_label else "custom")
         self.tick_stats = tick_stats if tick_stats is not None else TickStats()
         self._activation: list | None = None   # rate-mode carried state
         self._spike_state = None               # spiking carried state
@@ -564,7 +571,9 @@ class Session:
         motor_population = sim.motor_population_readout(self.conn)
         motor_by_side = sim.motor_population_by_side(self.conn)
         self._last_motor = motor_raw
-        commands_raw = decode_calibrated(motor_population, channels)
+        commands_raw = decode_calibrated(
+            motor_population, channels,
+            brain_source=self.brain_source, mode=self.mode)
         # Interface low-pass + output deadband (not biology); raw
         # (pre-filter, post-calibration) commands ride the payload.
         commands = self._command_filter.update(commands_raw, dt)
@@ -616,7 +625,7 @@ class Session:
             "motor_population_by_side": {
                 k: round(v, 4) for k, v in motor_by_side.items()},
             "command_components": commands_raw["components"],
-            "decoder_calibration": calibration_info(),
+            "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
             "commands": {k: round(commands[k], 4) for k in
                          ("turn", "thrust_signed", "escape", "climb")},

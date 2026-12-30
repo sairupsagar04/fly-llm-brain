@@ -28,8 +28,8 @@ services:
       # (no auth, no secrets; mutations only move a simulated fly).
       - key: FRONTEND_ORIGIN
         sync: false
-      # Brain source: unset = flywire (default). Set malecns only
-      # after sensitivity parity passes (Phase 6 gate, UPGRADE_PLAN).
+      # Brain source: unset = malecns (default since 2026-12-30,
+      # Phase 6 parity passed). Set flywire to roll back.
       - key: FLYBRAIN_BRAIN
         sync: false
       - key: PYTHONUNBUFFERED

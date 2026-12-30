@@ -6,28 +6,31 @@ injected into sensory neurons and propagated in discrete leaky steps through a
 sparse (CSR) synaptic adjacency matrix to motor output nodes; the LLM then
 interprets the motor readout. No training — pre-defined synaptic weights only.
 
-> **Brain data:** the default connectome is now a **real FlyWire FAFB
-> v783 subcircuit** in `data-flywire/` — 1,447 neurons / 23,324 edges
-> (≥5 synapses) extracted deterministically from the Zenodo 10676866
-> proofread connections + flywire_annotations cell types by
-> `tools/extract_flywire.py` (LPLC2 looming, LC4 vision L/R, ORN odor
-> L/R, DNp01 giant-fiber escape, DNa01/02 turn, DNp* flight pool,
-> bridge interneurons). License **CC BY-NC 4.0, non-commercial** —
-> see `DATA_LICENSE.md` and `data-flywire/provenance.json`.
-> Neurotransmitters are argmax predictions; sensory/motor action
-> labels are a documented simulator-interface heuristic; dynamics are
-> a rate-model abstraction, not biological measurements.
-> The old synthetic sample (108 neurons, `data/`) remains as a
-> labelled fallback: `--connections data/connections.csv
-> --neurons data/neurons.json --source-label "SYNTHETIC SAMPLE"`.
-> **MaleCNS (opt-in, Phase 6):** a real MaleCNS v1.0 male-CNS
-> subcircuit (7,998 neurons / 327,173 edges, CC BY 4.0) ships in
-> `data-malecns/`; select with `--brain malecns` or
-> `FLYBRAIN_BRAIN=malecns`. It is **not the default**: sensitivity
-> parity vs FlyWire failed 2026-12-30 (cruise escape false positive
-> 0.791 from tonic DNp01 hub drive; spiking 60-116 ms/tick over the
-> 55 ms budget). FlyWire remains default until per-brain calibration
-> + spiking optimisation pass the gate. See UPGRADE_PLAN Phase 6.
+> **Brain data:** the default connectome is a **real MaleCNS v1.0
+> male-CNS subcircuit** in `data-malecns/` — 7,998 neurons / 327,173
+> edges (>=5 synapses, CC BY 4.0, Berg et al. Cell 2026; Janelia
+> FlyEM / Google Research / Cambridge / MRC LMB), extracted by
+> `tools/extract_malecns.py` (LPLC2 looming, LC4 vision L/R, ORN odor
+> L/R, DNp01 giant-fiber escape, DNa turn, flight DN pool, bridge
+> interneurons). It became default 2026-12-30 after sensitivity
+> parity passed with a measured per-brain cruise escape baseline
+> calibration (DNp01 pool is tonically driven in cruise on this
+> extract; baseline subtraction is labelled interface calibration,
+> not biology — see `decoder.MALECNS_ESCAPE_CALIBRATION`) and
+> vectorised spiking. Measured parity (persistent ticks,
+> inhibitory_gain 0.6): rate cruise escape 0.000 / looming 0.949,
+> spiking cruise 0.015 / looming 0.982, odor/vision turn signs
+> preserved both modes, tick medians ~3.5 ms rate / ~17 ms spiking
+> on the dev VM (55.6 ms budget). **FlyWire FAFB v783 subcircuit**
+> (1,447 neurons / 23,324 edges, CC BY-NC 4.0) remains selectable
+> with `--brain flywire` / `FLYBRAIN_BRAIN=flywire`. See
+> `DATA_LICENSE.md` and each `data-*/provenance.json`.
+> Neurotransmitters are predictions; sensory/motor action labels
+> are a documented simulator-interface heuristic; dynamics are a
+> rate/LIF abstraction, not biological measurements; most steering
+> sign/magnitude is a labelled hand-set interface term (below) --
+> never claim the connectome steers alone. The old synthetic sample
+> (108 neurons, `data/`) remains a labelled fallback.
 > If Ollama is unreachable, a keyword/template fallback runs and is labelled
 > `keyword_fallback_not_llm` / `template_fallback_not_llm` in every output.
 
@@ -110,7 +113,8 @@ cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
   synapse counts and preserves E/I balance; `sqrt` compresses counts.
 
 ## FlyWire data (bundled extract + re-extraction)
-`data-flywire/` is the default for both CLI and server. Sign counts
+`data-flywire/` was the default until 2026-12-30 (MaleCNS parity
+pass, above); it remains selectable with `--brain flywire`. Sign counts
 from predicted transmitters: 15,256 excitatory / 7,641 inhibitory /
 427 modulatory edges. 9 motor neurons are unreachable from the kept
 sensory seeds inside the subcircuit and mechanosensory / gustatory /

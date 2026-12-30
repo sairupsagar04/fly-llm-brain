@@ -36,7 +36,7 @@ simulator-interface heuristic in the extractor, not measured function
 for every neuron. The rate/LIF dynamics are an abstraction; readouts
 are not biological measurements.
 
-## MaleCNS v1.0 subcircuit (`data-malecns/`, opt-in)
+## MaleCNS v1.0 subcircuit (`data-malecns/`, default since 2026-12-30)
 
 `data-malecns/connections.csv.gz.b64`, `neurons.json` and
 `provenance.json` are derived from MaleCNS v1.0 (adult **male**
@@ -66,8 +66,10 @@ male-cns.janelia.org.
 
 Honesty notes: sensory/motor action labels are a documented
 simulator-interface heuristic; dynamics are an abstraction;
-calibration gains are FlyWire-measured and shared until MaleCNS
-parity passes (it has not yet -- see UPGRADE_PLAN Phase 6).
+escape readout uses a measured MaleCNS cruise-baseline calibration
+(interface calibration, not biology; decoder.MALECNS_ESCAPE_CALIBRATION,
+re-derive via tools/measure_escape_baseline.py). Sensitivity parity
+passed 2026-12-30; see UPGRADE_PLAN Phase 6.
 
 ## Synthetic sample (`data/`)
 

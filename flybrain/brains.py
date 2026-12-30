@@ -1,7 +1,10 @@
 """Selectable brain source registry (Phase 6).
 
-Default remains FlyWire. MaleCNS is opt-in via --brain malecns or
-FLYBRAIN_BRAIN=malecns until sensitivity parity passes; explicitly
+Default is MaleCNS since 2026-12-30: sensitivity parity passed
+after measured per-brain cruise escape baseline calibration +
+vectorised spiking (see decoder.MALECNS_ESCAPE_CALIBRATION and
+UPGRADE_PLAN Phase 6). FlyWire remains selectable via --brain
+flywire or FLYBRAIN_BRAIN=flywire; explicitly
 requesting a missing brain is a hard error, never a silent fallback
 (that would mislabel the brain in health/HUD). The legacy synthetic
 fallback survives only for the unrequested default path.
@@ -30,14 +33,14 @@ BRAINS = {
         "attribution": "MaleCNS v1.0 (Berg et al., Cell 2026; "
                        "Janelia FlyEM, Google Research, Cambridge, "
                        "MRC LMB; see data-malecns/provenance.json)",
-        "calibration_basis": "flywire_gains_shared_until_malecns_parity",
+        "calibration_basis": "measured_on_malecns_extract_cruise_escape_baseline",
     },
 }
 SYNTHETIC = {
     "dir": "data", "connections": "connections.csv",
     "label": "SYNTHETIC SAMPLE (not FlyWire)",
     "license": None, "attribution": None,
-    "calibration_basis": "flywire_gains_shared_until_malecns_parity",
+    "calibration_basis": "synthetic_unmeasured",
 }
 
 
@@ -59,7 +62,7 @@ def resolve_brain(brain=None, connections=None, neurons=None,
     else:
         requested = str(requested).strip().lower()
     explicit = requested is not None
-    name = requested or "flywire"
+    name = requested or "malecns"
     if name not in BRAINS:
         raise ValueError(
             f"unknown brain {name!r}; valid: {sorted(BRAINS)} "
