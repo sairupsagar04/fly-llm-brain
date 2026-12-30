@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
-  appendEvent, backendRef, currentThreatPos, mergeBackendEvents, simRef,
-  useSimStore, MAX_EVENTS, type TickPayload,
+  appendEvent, backendRef, currentThreatPos, dedupePathways, mergeBackendEvents,
+  nextStableState, sameFoods, sameObstacles, shouldPublishTelemetry, simRef,
+  useSimStore, MAX_EVENTS, type StableState, type TickPayload,
 } from './useSimStore'
 import { createSim, seedGenome, stepSim, terrainHeight, swoopThreat, type Env } from '../sim/engine'
 import { placementLanding, resolvePlacementPoint } from '../sim/placement'
@@ -270,5 +271,40 @@ describe('Phase 3 LLM log single-truth', () => {
     expect(texts.filter(t => t.includes('LLM explain #7'))).toHaveLength(1)
     expect(texts.some(t => t.includes('Outdoor mock'))).toBe(false)
     expect(texts.some(t => t.includes('Explain →'))).toBe(false)
+  })
+})
+
+describe('performance + audit leftovers', () => {
+  it('telemetry publish capped at 10Hz, urgent bypasses', () => {
+    expect(shouldPublishTelemetry(1000, 1050, false)).toBe(false)
+    expect(shouldPublishTelemetry(1000, 1100, false)).toBe(true)
+    expect(shouldPublishTelemetry(1000, 1010, true)).toBe(true)
+  })
+  it('pathway duplicates deduped, strongest edge kept', () => {
+    const out = dedupePathways({
+      nodes: [{ id: 'a', role: 'sensory', label: 'a', activation: 1 },
+              { id: 'a', role: 'sensory', label: 'a', activation: 2 },
+              { id: 'b', role: 'motor', label: 'b', activation: 1 }],
+      edges: [{ pre: 'a', post: 'b', weight: 1, sign: 1, transmitter: '', contribution: 0.2 },
+              { pre: 'a', post: 'b', weight: 1, sign: 1, transmitter: '', contribution: 0.9 }],
+      top_motor_chain: [], caveat: '', source: 'test',
+    })
+    expect(out.nodes).toHaveLength(2)
+    expect(out.edges).toHaveLength(1)
+    expect(out.edges[0].contribution).toBe(0.9)
+  })
+  it('world identity helpers detect unchanged content', () => {
+    const ob = [{ id: 1, kind: 'rock' as const, pos: [1, 0, 2] as [number, number, number], radius: 0.5, height: 0.5 }]
+    expect(sameObstacles(ob, [{ ...ob[0], pos: [1, 0, 2] }])).toBe(true)
+    expect(sameObstacles(ob, [{ ...ob[0], pos: [2, 0, 2] }])).toBe(false)
+    expect(sameFoods([{ id: 1, pos: [0, 0, 0] }], [{ id: 1, pos: [0, 0, 0] }])).toBe(true)
+  })
+  it('state pill hysteresis: flap held, urgent immediate', () => {
+    let s: StableState = { shown: 'CRUISING', candidate: 'CRUISING', count: 0 }
+    s = nextStableState(s, 'AVOIDING'); expect(s.shown).toBe('CRUISING')
+    s = nextStableState(s, 'FORAGING'); expect(s.shown).toBe('CRUISING')
+    s = nextStableState(s, 'FORAGING'); s = nextStableState(s, 'FORAGING')
+    expect(s.shown).toBe('FORAGING')
+    s = nextStableState(s, 'EVADING'); expect(s.shown).toBe('EVADING')
   })
 })

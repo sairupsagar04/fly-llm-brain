@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -19,6 +19,7 @@ import {
   resolvePlacementPoint, THREAT_SPAWN_HEIGHT,
 } from '../../sim/placement'
 import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
+import { DPR_TIERS, initialQuality, nextQuality } from '../../sim/quality'
 
 const EPISODE_SECONDS = 26
 
@@ -186,6 +187,9 @@ function CameraRig() {
   const mode = useSimStore(s => s.cameraMode)
   const { camera } = useThree()
   const v = useRef(new THREE.Vector3())
+  const tmpP = useRef(new THREE.Vector3())
+  const tmpBack = useRef(new THREE.Vector3())
+  const tmpLook = useRef(new THREE.Vector3())
   const look = useRef(new THREE.Vector3(0, 1.6, 0))
   const camHeading = useRef(0.3)
   const init = useRef(false)
@@ -197,7 +201,7 @@ function CameraRig() {
     // Camera follows the interpolated visual pose — the same pose the
     // model renders — never the raw stepped tick pose.
     const st = visualPoseRef
-    const p = new THREE.Vector3(...st.pos)
+    const p = tmpP.current.set(st.pos[0], st.pos[1], st.pos[2])
     if (st.snapCounter !== seenSnap.current) {
       // Reset/teleport: re-anchor instantly, do not glide across.
       seenSnap.current = st.snapCounter
@@ -212,10 +216,10 @@ function CameraRig() {
     camHeading.current += dh * (1 - Math.exp(-2.1 * dt))
     const h = camHeading.current
     if (mode === 'chase') {
-      const back = new THREE.Vector3(
+      const back = tmpBack.current.set(
         -Math.sin(h) * 6.8 + Math.cos(h) * 1.0, 2.7,
         Math.cos(h) * 6.8 + Math.sin(h) * 1.0)
-      const desired = p.clone().add(back)
+      const desired = tmpLook.current.copy(p).add(back)
       desired.y = Math.max(desired.y, terrainHeight(desired.x, desired.z) + 1.15)
       const clearRaw = clearCameraPosition(st.pos, [desired.x, desired.y, desired.z],
         useSimStore.getState().obstacles)
@@ -226,15 +230,15 @@ function CameraRig() {
       v.current.set(clear[0], Math.max(clear[1], terrainHeight(clear[0], clear[2]) + 1.0), clear[2])
       if (!init.current) { camera.position.copy(v.current); look.current.copy(p); init.current = true }
       camera.position.lerp(v.current, 1 - Math.exp(-2.9 * dt))
-      const lookTarget = new THREE.Vector3(
+      const lookTarget = tmpBack.current.set(
         p.x + Math.sin(h) * 1.3, p.y + 0.1, p.z - Math.cos(h) * 1.3)
       look.current.lerp(lookTarget, 1 - Math.exp(-3.6 * dt))
       camera.lookAt(look.current)
     } else {
-      const eye = p.clone().add(new THREE.Vector3(Math.sin(h) * 0.5, 0.16, -Math.cos(h) * 0.5))
+      const eye = tmpBack.current.set(p.x + Math.sin(h) * 0.5, p.y + 0.16, p.z - Math.cos(h) * 0.5)
       camera.position.lerp(eye, 1 - Math.exp(-7 * dt))
-      const lookTarget = p.clone().add(new THREE.Vector3(
-        Math.sin(h) * 5, -st.pitch * 1.4, -Math.cos(h) * 5))
+      const lookTarget = tmpLook.current.set(
+        p.x + Math.sin(h) * 5, p.y - st.pitch * 1.4, p.z - Math.cos(h) * 5)
       look.current.lerp(lookTarget, 1 - Math.exp(-4.5 * dt))
       camera.lookAt(look.current)
     }
@@ -832,14 +836,33 @@ function SunRig({ lightOn }: { lightOn: boolean }) {
   )
 }
 
+/** Adaptive DPR: sustained-fps tiers with hysteresis/cooldown
+ *  (sim/quality). React re-renders only on an actual tier change. */
+function AdaptiveQuality({ onTier }: { onTier: (dpr: number) => void }) {
+  const q = useRef(initialQuality(performance.now()))
+  const ema = useRef(60)
+  const acc = useRef(0)
+  useFrame((_, dt) => {
+    if (dt > 0 && dt < 0.25) ema.current += (1 / dt - ema.current) * 0.05
+    acc.current += dt
+    if (acc.current < 0.5) return
+    acc.current = 0
+    const next = nextQuality(q.current, ema.current, performance.now())
+    if (next.tier !== q.current.tier) onTier(DPR_TIERS[next.tier])
+    q.current = next
+  })
+  return null
+}
+
 export default function FlyEnvironment() {
+  const [dpr, setDpr] = useState<number>(DPR_TIERS[DPR_TIERS.length - 1])
   const obstacles = useSimStore(s => s.obstacles)
   const foods = useSimStore(s => s.foods)
   const threatActive = useSimStore(s => s.threatActive)
   const lightOn = useSimStore(s => s.lightOn)
   useEffect(() => { document.title = 'Fly-LLM-Brain — outdoor Drosophila simulator' }, [])
   return (
-    <Canvas shadows dpr={[1, 1.5]} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
+    <Canvas shadows dpr={dpr} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
       <fog attach="fog" args={['#cfe0e4', 38, 105]} />
       <Sky />
       <ambientLight intensity={lightOn ? 0.55 : 0.3} />
@@ -857,6 +880,7 @@ export default function FlyEnvironment() {
       <MockEngine />
       <PoseDriver />
       <CameraRig />
+      <AdaptiveQuality onTier={setDpr} />
     </Canvas>
   )
 }

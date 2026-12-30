@@ -92,6 +92,65 @@ export interface SimEvent { tick: number; text: string; kind?: 'user' | 'state' 
  *  only age out past this many newer lines. */
 export const MAX_EVENTS = 12
 
+/** Telemetry publish cap: backend ticks at 18 Hz, the HUD/panel
+ *  publish at 10 Hz (pose interpolation is unaffected — it reads the
+ *  pose buffer, not the store). Urgent changes publish immediately. */
+export const TELEMETRY_PUBLISH_MS = 100
+export function shouldPublishTelemetry(
+  lastPublishMs: number, nowMs: number, urgent: boolean,
+): boolean {
+  return urgent || nowMs - lastPublishMs >= TELEMETRY_PUBLISH_MS
+}
+
+/** Dedupe pathway rows: backend top-edges can repeat a node id or a
+ *  pre→post pair; keep the strongest |contribution| per pair. */
+export function dedupePathways(p: Pathways): Pathways {
+  const nodes = new Map<string, PathwayNode>()
+  for (const n of p.nodes) if (!nodes.has(n.id)) nodes.set(n.id, n)
+  const edges = new Map<string, PathwayEdge>()
+  for (const e of p.edges) {
+    const k = `${e.pre}→${e.post}:${e.sign}`
+    const prev = edges.get(k)
+    if (!prev || Math.abs(e.contribution) > Math.abs(prev.contribution)) {
+      edges.set(k, e)
+    }
+  }
+  return { ...p, nodes: [...nodes.values()], edges: [...edges.values()] }
+}
+
+/** Keep the previous world array identity when content is unchanged,
+ *  so an 18 Hz payload does not remap every obstacle/food mesh. */
+export function sameObstacles(a: Obstacle[], b: Obstacle[]): boolean {
+  return a.length === b.length && a.every((o, i) => {
+    const n = b[i]
+    return o.id === n.id && o.kind === n.kind && o.radius === n.radius &&
+      o.height === n.height && o.pos[0] === n.pos[0] &&
+      o.pos[1] === n.pos[1] && o.pos[2] === n.pos[2]
+  })
+}
+export function sameFoods(a: Food[], b: Food[]): boolean {
+  return a.length === b.length && a.every((f, i) =>
+    f.id === b[i].id && f.pos[0] === b[i].pos[0] &&
+    f.pos[1] === b[i].pos[1] && f.pos[2] === b[i].pos[2])
+}
+
+/** State-pill hysteresis: non-urgent states must persist for
+ *  STABLE_STATE_TICKS consecutive publishes before the badge flips,
+ *  so AVOIDING↔FORAGING flapping does not strobe the pill. Urgent
+ *  states (EVADING/LANDED) flip immediately. */
+export const STABLE_STATE_TICKS = 3
+export interface StableState { shown: FlightState; candidate: FlightState; count: number }
+export function nextStableState(s: StableState, next: FlightState): StableState {
+  if (next === s.shown) return { shown: next, candidate: next, count: 0 }
+  if (next === 'EVADING' || next === 'LANDED') {
+    return { shown: next, candidate: next, count: 0 }
+  }
+  const count = next === s.candidate ? s.count + 1 : 1
+  return count >= STABLE_STATE_TICKS
+    ? { shown: next, candidate: next, count: 0 }
+    : { shown: s.shown, candidate: next, count }
+}
+
 /** Prepend one event, capped. Pure so logging rules are unit-testable. */
 export function appendEvent(events: SimEvent[], ev: SimEvent): SimEvent[] {
   return [ev, ...events].slice(0, MAX_EVENTS)
@@ -197,7 +256,9 @@ function defaultFoods(): Food[] {
 }
 
 interface SimStore {
-  tick: number; state: FlightState; sensory: Sensory; motor: Motor; llm: LlmInfo
+  tick: number; seq: number | null
+  state: FlightState; stableState: StableState
+  sensory: Sensory; motor: Motor; llm: LlmInfo
   events: SimEvent[]; obstacles: Obstacle[]; foods: Food[]
   paused: boolean; cameraMode: CameraMode
   connection: ConnectionState
@@ -255,8 +316,11 @@ function devMeterFromUrl(): boolean {
 const initialObstacles = defaultObstacles()
 const initialFoods = defaultFoods()
 
+let lastTelemetryPublishMs = 0
+
 export const useSimStore = create<SimStore>((set, get) => ({
-  tick: 0, state: 'CRUISING',
+  tick: 0, seq: null, state: 'CRUISING',
+  stableState: { shown: 'CRUISING', candidate: 'CRUISING', count: 0 },
   sensory: simRef.sim.sensory, motor: simRef.sim.motor, llm: initialLlm,
   events: [{ tick: 0, text: 't=0 | Outdoor mock simulation started', kind: 'state' }],
   obstacles: initialObstacles, foods: initialFoods,
@@ -272,7 +336,20 @@ export const useSimStore = create<SimStore>((set, get) => ({
   logEvent: (text) => set(s => ({
     events: appendEvent(s.events, { tick: s.tick, text: `t=${s.tick} | ${text}`, kind: 'user' }),
   })),
-  setTelemetry: (p, origin = 'backend') => set(s => {
+  setTelemetry: (p, origin = 'backend') => {
+    // 18 Hz backend → 10 Hz store publish. Urgent = urgent state,
+    // LLM status/request change, or backend events. Skipped ticks
+    // still drove the pose buffer in App; only HUD publish is capped.
+    const cur = get()
+    const urgent =
+      p.state === 'EVADING' || p.state === 'LANDED' ||
+      p.llm.status !== cur.llm.status ||
+      p.llm.request_id !== cur.llm.request_id ||
+      !!(p.events && p.events.length)
+    const nowMs = performance.now()
+    if (!shouldPublishTelemetry(lastTelemetryPublishMs, nowMs, urgent)) return
+    lastTelemetryPublishMs = nowMs
+    set(s => {
     const meta = {
       backendMode: origin === 'backend' ? (p.mode ?? s.backendMode) : s.backendMode,
       decoder: p.decoder ?? s.decoder,
@@ -289,8 +366,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // window, so a placement click cannot eat a state event (or the
     // reverse). Escapes/landings always log.
     const lastStateTick = s.events.find(e => e.kind === 'state')?.tick ?? -999
-    const urgent = p.state === 'EVADING' || p.state === 'LANDED'
-    const changed = p.state !== s.state && (urgent || p.tick - lastStateTick >= 25)
+    const urgentState = p.state === 'EVADING' || p.state === 'LANDED'
+    const changed = p.state !== s.state && (urgentState || p.tick - lastStateTick >= 25)
     let events = changed
       ? appendEvent(s.events, {
           tick: p.tick, kind: 'state',
@@ -312,22 +389,31 @@ export const useSimStore = create<SimStore>((set, get) => ({
     if (origin === 'backend' && p.events?.length) {
       events = mergeBackendEvents(events, p.events)
     }
+    const counts = p.world
+      ? (p.world.counts ?? {
+          foods: p.world.foods.length, obstacles: p.world.obstacles.length,
+        })
+      : s.counts
     return {
-      tick: p.tick, state: p.state, sensory: p.sensory, motor: p.motor,
+      tick: p.tick, seq: p.seq ?? s.seq, state: p.state,
+      stableState: nextStableState(s.stableState, p.state),
+      sensory: p.sensory, motor: p.motor,
       llm: p.llm, events, ...meta,
       training: p.training ? { ...p.training, history: [...p.training.history] } : s.training,
-      pathways: p.pathways ?? s.pathways,
+      pathways: p.pathways ? dedupePathways(p.pathways) : s.pathways,
       ...(p.world ? {
-        obstacles: p.world.obstacles, foods: p.world.foods,
+        obstacles: sameObstacles(s.obstacles, p.world.obstacles)
+          ? s.obstacles : p.world.obstacles,
+        foods: sameFoods(s.foods, p.world.foods) ? s.foods : p.world.foods,
         lightOn: p.world.light_on,
         threatActive: !!p.world.threat,
         threatPos: p.world.threat,
-        counts: p.world.counts ?? {
-          foods: p.world.foods.length, obstacles: p.world.obstacles.length,
-        },
+        counts: counts.foods === s.counts.foods &&
+          counts.obstacles === s.counts.obstacles ? s.counts : counts,
       } : {}),
     }
-  }),
+    })
+  },
   setConnection: (connection) => set({ connection }),
   setSource: (source) => {
     if (source === get().source) return

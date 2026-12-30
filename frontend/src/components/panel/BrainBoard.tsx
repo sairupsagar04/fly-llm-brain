@@ -27,7 +27,8 @@ function Sparkline({ history }: { history: number[] }) {
 }
 
 export default function BrainBoard() {
-  const tick = useSimStore(s => s.tick), state = useSimStore(s => s.state), llm = useSimStore(s => s.llm)
+  const tick = useSimStore(s => s.tick), seq = useSimStore(s => s.seq)
+  const state = useSimStore(s => s.stableState.shown), llm = useSimStore(s => s.llm)
   const events = useSimStore(s => s.events), connection = useSimStore(s => s.connection)
   const sensory = useSimStore(s => s.sensory), training = useSimStore(s => s.training)
   const health = useSimStore(s => s.health)
@@ -80,7 +81,7 @@ export default function BrainBoard() {
                   : 'LLM OFFLINE'} · {llm.status.toUpperCase()}
             </span>
           </span>
-          <span>tick {tick}</span>
+          <span>tick {tick}{seq !== null ? ` · seq ${seq}` : ''}</span>
         </div>
         <div className="mode-row">
           <Segmented label="Control mode" tone="accent" value={controlMode}
@@ -156,6 +157,7 @@ export default function BrainBoard() {
         )}
       </header>
 
+      {(training.enabled || isBrowserOwnedMode(controlMode)) && (
       <Section label="Training"
         title={training.enabled ? `TRAINING ${training.speed}x` : 'LIVE'}>
         <div className="stat-grid">
@@ -169,6 +171,7 @@ export default function BrainBoard() {
         <div style={{ marginTop: 8 }}><Sparkline history={training.history} /></div>
         <p className="fineprint">MLP 8→10→4 · pop 12 · +1/s closing, +10 land, −5 hit</p>
       </Section>
+      )}
 
       <Section title={<>CONNECTOME <span className="exc">— exc</span> <span className="inh">— inh</span></>}>
         <ConnectomeMiniGraph />
