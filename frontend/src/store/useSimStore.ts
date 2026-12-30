@@ -15,6 +15,10 @@ import { PoseBuffer, ServerClockMapper, quatFromPose, type PoseSampleMode, type 
 import type { GfExperimentState, HonestyInfo, ValidationRow } from '../sim/experiment'
 import { IDLE_MISSION, type MissionId, type MissionState } from '../sim/mission'
 export type { MissionId, MissionState }
+import {
+  IDLE_TRIAL, type CausalityTrace, type TrialKind, type TrialState,
+} from '../sim/causality'
+export type { CausalityTrace, TrialKind, TrialState }
 export type { GfExperimentState, HonestyInfo, ValidationRow }
 
 export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
@@ -84,6 +88,8 @@ export interface TickPayload {
   training?: TrainingInfo
   gfCut?: boolean
   mission?: MissionState
+  causality?: CausalityTrace
+  trial?: TrialState
   experiment?: GfExperimentState
   proboscisExtend?: number
   pathways?: Pathways
@@ -444,6 +450,14 @@ interface SimStore {
   experiment: GfExperimentState
   proboscisExtend: number
   mission: MissionState
+  causality: CausalityTrace | null
+  trial: TrialState
+  /** Armed viewer trial: next scene click places this stimulus
+   *  and the backend measures the outcome. Null = plain placement. */
+  trialArm: TrialKind | null
+  armTrial: (k: TrialKind | null) => void
+  randomTrial: () => void
+  stopTrial: () => void
   startMission: (m: MissionId | 'demo') => void
   stopMission: () => void
   toggleGfCut: () => void
@@ -508,6 +522,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
   gfCut: false, experiment: { status: 'idle', result: null, error: null },
   proboscisExtend: 0,
   mission: IDLE_MISSION,
+  causality: null,
+  trial: IDLE_TRIAL,
+  trialArm: null,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
@@ -557,6 +574,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       (p.mission != null && (p.mission.phase !== cur.mission.phase
         || p.mission.stage !== cur.mission.stage
         || p.mission.mission !== cur.mission.mission)) ||
+      (p.trial != null && p.trial.phase !== cur.trial.phase) ||
       // Pill truth: a non-offline payload while the connection pill
       // sits degraded must publish now, not at the next 10 Hz slot.
       (origin === 'backend' && cur.connection === 'connectome-only' &&
@@ -593,6 +611,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
       experiment: sameExperiment(s.experiment, p.experiment),
       proboscisExtend: p.proboscisExtend ?? s.proboscisExtend,
       mission: p.mission ?? s.mission,
+      causality: p.causality ?? s.causality,
+      trial: p.trial ?? s.trial,
       connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
@@ -754,6 +774,41 @@ export const useSimStore = create<SimStore>((set, get) => ({
       return
     }
     const landing = placementLanding(mode === 'bitter' ? 'food' : mode, ground)
+    const trialArm = get().trialArm
+    if (trialArm) {
+      // Viewer-placed trial: backend places the exact stimulus
+      // (threats unclamped) and measures outcome. Optimistic local
+      // object mirrors it so the scene shows it before the echo;
+      // counts reconcile via the pending-world window.
+      const kind = trialArm
+      sendMut({ type: 'start_trial', kind,
+                pos: kind === 'threat' ? landing : ground })
+      set({ placement: 'none', trialArm: null, paused: false })
+      if (kind === 'food' || kind === 'bitter') {
+        const fk: 'sugar' | 'bitter' = kind === 'bitter' ? 'bitter' : 'sugar'
+        set(s => {
+          const foods = [...s.foods.slice(-(MAX_FOODS - 1)),
+            { id: nextId++, pos: landing, kind: fk }]
+          return { foods, counts: { ...s.counts, foods: foods.length } }
+        })
+        markPendingWorld(get().counts, get().threatActive)
+      } else if (kind === 'obstacle') {
+        set(s => {
+          const obstacles = [...s.obstacles, {
+            id: nextId++, kind: PLACED_OBSTACLE.kind, pos: landing,
+            radius: PLACED_OBSTACLE.radius, height: PLACED_OBSTACLE.height,
+          }]
+          return { obstacles,
+                   counts: { ...s.counts, obstacles: obstacles.length } }
+        })
+        markPendingWorld(get().counts, get().threatActive)
+      } else {
+        set({ threatActive: true, threatPos: [...landing] as Vec3 })
+        markPendingWorld(get().counts, true)
+      }
+      get().logEvent(`viewer trial placed: ${kind} @ ${formatXZ(ground)}`)
+      return
+    }
     if (mode === 'food' || mode === 'bitter') {
       const kind: 'sugar' | 'bitter' = mode === 'bitter' ? 'bitter' : 'sugar'
       const evicting = get().foods.length >= MAX_FOODS
@@ -897,13 +952,37 @@ export const useSimStore = create<SimStore>((set, get) => ({
     placementGhostRef.point = null
     set({ placement: 'none', paused: false })
     get().logEvent(mission === 'demo'
-      ? 'auto-demo started (forage → escape → choice → obstacle)'
-      : `mission started: ${mission}`)
+      ? 'guided tour started (scripted stimuli, live steering)'
+      : `guided tour: ${mission}`)
   },
   stopMission: () => {
     sendMut({ type: 'stop_mission' })
     set({ mission: IDLE_MISSION })
-    get().logEvent('mission stopped')
+    get().logEvent('guided tour stopped')
+  },
+  armTrial: (kind) => {
+    if (!kind) {
+      placementGhostRef.point = null
+      set({ trialArm: null, placement: 'none' })
+      return
+    }
+    // Arm placement with the matching scene tool; the click then
+    // starts a measured trial instead of a plain placement.
+    const placement: PlacementMode =
+      kind === 'food' ? 'food' : kind
+    set({ trialArm: kind, placement })
+    get().logEvent(`trial armed: click anywhere to place ${kind}`)
+  },
+  randomTrial: () => {
+    sendMut({ type: 'random_trial' })
+    placementGhostRef.point = null
+    set({ placement: 'none', trialArm: null, paused: false })
+    get().logEvent('randomised trial requested (server picks kind/place)')
+  },
+  stopTrial: () => {
+    sendMut({ type: 'stop_trial' })
+    set({ trial: IDLE_TRIAL, trialArm: null })
+    get().logEvent('trial stopped')
   },
   togglePause: () => {
     const paused = !get().paused
@@ -962,6 +1041,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       sensory: st.sensory, motor: st.motor,
       threatActive: false, threatPos: null, placement: 'none',
       mission: IDLE_MISSION,
+      trial: IDLE_TRIAL, trialArm: null,
       llm: { ...initialLlm,
         status: pre.llm.status === 'offline' ? 'offline' : 'idle' },
     })

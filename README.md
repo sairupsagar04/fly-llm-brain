@@ -66,35 +66,37 @@ implemented honestly at this sim's scale:
   modelled interface terms — the extract has no gustatory neurons.
 
 
-## Mission Mode (visible stimulus -> decision -> outcome, 2026-12-30)
+## Causality trace + viewer trials (core demo, 2026-12-30)
 
-Free-roam read as "a random fly roaming": the pipeline worked but
-no viewer could see a decision. Mission Mode (`flybrain/missions.py`,
-HUD top-left) sets a stimulus and scores the outcome server-side
-from world ground truth + the same sensory/commands the payload
-reports. Steering is unchanged -- sense -> connectome -> decoder
-(connectome + labelled interface term). Failure (timeout, bitter
-choice, missed gate) is shown with its measured reason; nothing
-scripts success.
+Mission Mode still read as scripted theatre, so the demo layer was
+rebuilt around falsifiable causality (`flybrain/causality.py`,
+CausalityHud top-left):
 
-- **Forage**: sugar odor plume; find it, land, feed (proboscis).
-  Headless MaleCNS run: landed/feeding 11.9 s.
-- **Escape trial**: looming threat twice, giant fiber intact then
-  cut (DNp01 zeroed, interface unchanged). Measured latency
-  intact 1 tick vs cut 5 ticks; user's gf toggle restored after.
-- **Sugar vs bitter**: two plumes, valence on taste (modelled
-  gustatory -- no gustatory neurons in the extract). Landed on
-  sugar 9.4 s; Explain fires on the decision snapshot.
-- **Obstacle course**: 3 gates + rocks, sugar lure beyond, path
-  trace + collision count. All gates 5.8 s, 0 contacts.
-- **Auto-demo**: sequences all four with banners and a results
-  list (~45 s), for viewers/placement demos.
+- **Live trace, every tick**: sensor channels -> named pool
+  population means with neuron counts (ORN L/R, LPLC2, LC4 L/R,
+  DNp01, DNa L/R, flight DN) -> decoder connectome vs interface
+  split with shares -> filtered motor command. All payload values
+  from the same tick; taste explicitly has no pool in the extract
+  (interface only). Where the interface share is high, it -- not
+  the graph -- dominates that command, and the UI says so.
+- **Viewer trials**: place food/bitter/threat/obstacle anywhere
+  (threat position honoured exactly, no pull-in clamp) or hit
+  Randomised trial (server picks kind/place from a logged seed).
+  Outcome is measured from world ground truth: response latency
+  in ticks, min/final distance, peaks (odor/looming/prox/escape
+  connectome vs interface, turn connectome vs interface), GF
+  intact/cut. Timeout, no response, contact and landing near
+  bitter are recorded failures with numbers. No score.
+- **Guided tour (demoted missions)**: the four missions +
+  full-tour sequence remain as a collapsed, labelled
+  scripted-stimulus tour; steering is live, outcomes measured,
+  no score/banner. Forage 11.9 s, escape intact 1 vs cut 5 ticks,
+  choice sugar 9.4 s, obstacle 5.8 s headless (MaleCNS).
 
-Mutations: `start_mission` {mission: forage|escape|choice|
-obstacle|demo}, `stop_mission`. Mission state rides every tick
-payload (`mission`) and /health lists definitions. Browser
-fallback has no mission engine and the HUD says so.
-
+Mutations: `start_trial` {kind, pos}, `random_trial` {seed?},
+`stop_trial`; tour: `start_mission`/`stop_mission`. `causality`
+and `trial` ride every tick payload; /health lists definitions.
+Browser fallback has no pools/trial engine and the HUD says so.
 
 ## Run
 ```bash

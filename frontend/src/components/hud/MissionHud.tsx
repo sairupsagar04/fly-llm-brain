@@ -5,12 +5,11 @@ import {
 import { Button } from '../../ui/primitives'
 
 /**
- * Mission Mode HUD: objective / stage / timer / score / outcome.
- * Backend owns the state machine and scoring (flybrain/missions.py);
- * this renders the streamed payload only. The point is visible
- * stimulus -> decision -> outcome instead of free-roam wandering:
- * every line here is a measured value from the same tick payload
- * the telemetry rail shows, and failure renders as failure.
+ * Guided tour (demoted Mission Mode): a labelled, scripted-stimulus
+ * sequence for viewers who want the tour. Stimulus placement and
+ * stage labels are scripted; steering is the live pipeline and
+ * outcomes are measured. No score, no pass/fail banner — the core
+ * demo is the causality trace + viewer trials above this panel.
  */
 export default function MissionHud() {
   const mission = useSimStore(s => s.mission)
@@ -24,67 +23,54 @@ export default function MissionHud() {
   const canRun = backendLive && !browserOwned
   const active = mission.phase === 'running' ||
     mission.phase === 'between'
-  const banner = mission.phase === 'success' ? 'MISSION PASSED'
-    : mission.phase === 'failed' ? 'MISSION FAILED'
-    : mission.phase === 'complete' ? 'AUTO-DEMO COMPLETE'
-    : mission.phase === 'between' ? 'NEXT MISSION…'
-    : null
   const metricLine = missionMetricLine(mission)
 
   return (
-    <div className="mission-hud plate" aria-label="Mission mode">
-      <div className="mission-head">
-        <span className="mission-kicker">MISSION MODE</span>
-        {mission.demo && (
-          <span className="mission-demo-tag">
-            AUTO-DEMO {mission.demo_results.length}/
-            {mission.demo_results.length + mission.demo_queue.length +
-              (active ? 1 : 0)}
-          </span>
-        )}
-        {active && (
-          <Button variant="danger" onClick={stopMission}>Stop</Button>
-        )}
-      </div>
+    <details className="guided-tour plate" aria-label="Guided tour"
+      open={mission.phase !== 'idle'}>
+      <summary>
+        GUIDED TOUR — scripted stimuli, live steering
+        {mission.demo && active ? ' · running' : ''}
+      </summary>
+      <p className="mission-note">
+        Optional tour only: stimulus placement/stages are scripted,
+        steering is the live sense→connectome→decoder pipeline
+        (connectome + labelled interface term), outcomes measured.
+        For unscripted evidence use viewer trials above.
+      </p>
       <div className="mission-buttons" role="group"
-        aria-label="Start a mission">
+        aria-label="Start a guided tour leg">
         {MISSION_BUTTONS.map(([id, label]) => (
           <Button key={id}
             active={mission.mission === id ||
               (id === 'demo' && mission.demo && active)}
             disabled={!canRun}
             onClick={() => startMission(id)}>
-            {label}
+            {label === '▶ Auto-demo' ? '▶ Full tour' : label}
           </Button>
         ))}
+        {active && (
+          <Button variant="danger" onClick={stopMission}>Stop</Button>
+        )}
       </div>
       {!canRun && (
         <p className="mission-note">
           {browserOwned
-            ? 'Missions run on the live connectome — switch mode ' +
+            ? 'Tour runs on the live connectome — switch mode ' +
               'from browser-owned to Connectome.'
-            : 'Missions need the live backend (scoring is ' +
-              'server-side). Waiting for connection…'}
-        </p>
-      )}
-      {mission.phase === 'idle' && canRun && (
-        <p className="mission-note">
-          Pick a task: the fly must visibly find food, escape a
-          threat, choose sugar over bitter, or fly the gates.
-          Auto-demo runs all four for viewers.
+            : 'Tour needs the live backend. Waiting for connection…'}
         </p>
       )}
       {mission.phase !== 'idle' && (
         <>
           <div className="mission-title-row">
             <span className="mission-title">
-              {mission.title ?? 'MISSION'}
+              {mission.title ?? 'TOUR'}
             </span>
             <span className="mission-score">
               {mission.elapsed_s.toFixed(1)}s
               {mission.timeout_s > 0 &&
                 ` / ${mission.timeout_s.toFixed(0)}s`}
-              {' · '}SCORE {mission.score}
             </span>
           </div>
           {mission.objective && (
@@ -108,30 +94,23 @@ export default function MissionHud() {
               )}
             </>
           )}
-          {banner && (
-            <div className={`mission-banner is-${mission.phase}`}
-              role="status">
-              <strong>{banner}</strong>
-              {mission.reason && <span>{mission.reason}</span>}
-            </div>
+          {!active && mission.reason && (
+            <p className="trial-reason">
+              outcome ({mission.phase}): {mission.reason}
+            </p>
           )}
           {mission.demo_results.length > 0 && (
             <ul className="mission-results">
               {mission.demo_results.map((r, i) => (
                 <li key={i} className={r.success ? 'is-pass' : 'is-fail'}>
                   {r.success ? '✓' : '✗'} {r.mission} — {r.time_s}s
-                  {' · '}{r.score} pts
+                  {r.reason ? ` · ${r.reason}` : ''}
                 </li>
               ))}
             </ul>
           )}
-          <p className="mission-note">
-            Scoring only: steering is the live sense→connectome→
-            decoder pipeline (connectome + labelled interface
-            term). Failure is shown, never scripted away.
-          </p>
         </>
       )}
-    </div>
+    </details>
   )
 }

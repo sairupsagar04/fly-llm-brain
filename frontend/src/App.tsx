@@ -3,6 +3,7 @@ const FlyEnvironment = lazy(() => import('./components/scene/FlyEnvironment'))
 import BrainBoard from './components/panel/BrainBoard'
 import TacticalToolbar from './components/hud/TacticalToolbar'
 import MissionHud from './components/hud/MissionHud'
+import CausalityHud from './components/hud/CausalityHud'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import {
@@ -124,6 +125,7 @@ export default function App() {
             </span>
           )}
         </div>
+        <CausalityHud />
         <MissionHud />
         <DevMeter />
         <TacticalToolbar />

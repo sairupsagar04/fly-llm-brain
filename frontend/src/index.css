@@ -108,7 +108,46 @@ body {
   font-family: var(--mono); font-size: 14px; color: var(--muted); background: #10181c;
 }
 
-/* ---------- mission mode HUD (objective/timer/outcome) ---------- */
+/* ---------- causality trace + viewer trials (core demo) ---------- */
+.causality-hud {
+  left: 18px; top: 64px; z-index: 22; width: min(430px, calc(100% - 36px));
+  padding: 9px 11px 10px; pointer-events: auto;
+  max-height: calc(100% - 190px); overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.causality-tick { margin-left: auto; color: var(--muted); font-size: 10px;
+  font-variant-numeric: tabular-nums; }
+.trace-rows { margin-top: 7px; display: flex; flex-direction: column; gap: 5px; }
+.trace-row {
+  display: grid; grid-template-columns: 1fr auto 1.35fr auto 1fr;
+  gap: 2px 6px; align-items: baseline; line-height: 1.4;
+  border-top: 1px solid var(--line); padding-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.trace-sensor { color: var(--amber); font-weight: 700; }
+.trace-pool { color: var(--ink); }
+.trace-motor { color: var(--accent); font-weight: 700; }
+.trace-arrow { color: var(--muted); }
+.trace-split { grid-column: 1 / -1; color: var(--muted); font-size: 10px; }
+.trial-head { display: flex; align-items: center; gap: 8px; margin-top: 10px;
+  border-top: 1px solid var(--line-bright); padding-top: 8px; }
+.trial-head .btn { margin-left: auto; min-height: 24px; padding: 3px 8px; }
+.trial-readout { margin-top: 8px; padding: 7px 9px;
+  border: 1px solid var(--line-bright); line-height: 1.45; }
+.trial-readout.is-success { border-color: var(--meadow); }
+.trial-readout.is-failed { border-color: var(--danger); }
+.trial-title { margin: 0; font-weight: 800; letter-spacing: .04em;
+  font-variant-numeric: tabular-nums; }
+.trial-reason { margin: 5px 0 0; line-height: 1.45; }
+/* ---------- guided tour (demoted missions, collapsed) ---------- */
+.guided-tour {
+  left: 18px; bottom: 118px; z-index: 21;
+  width: min(360px, calc(100% - 36px));
+  padding: 7px 11px 9px; pointer-events: auto;
+  max-height: 42%; overflow-y: auto; scrollbar-gutter: stable;
+}
+.guided-tour summary { cursor: pointer; font-weight: 800;
+  letter-spacing: .12em; color: var(--muted); font-size: 10px; }
 .mission-hud {
   left: 18px; top: 64px; z-index: 22; width: min(360px, calc(100% - 36px));
   padding: 9px 11px 10px; pointer-events: auto;
@@ -350,7 +389,8 @@ body {
   .rail { flex: 1; min-width: 0; min-height: 0; }
   .ledger { border-left: 0; border-top: 1px solid var(--line-bright); }
   .title-plate { left: 10px; top: 10px; }
-  .mission-hud { left: 10px; top: 52px; width: min(330px, calc(100% - 20px)); }
+  .causality-hud { left: 10px; top: 52px; width: min(340px, calc(100% - 20px)); }
+  .guided-tour { left: 10px; bottom: 150px; width: min(330px, calc(100% - 20px)); }
   .tactical-strip { left: 8px; right: 8px; bottom: 8px; transform: none; max-width: none; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .tactical-strip::-webkit-scrollbar { display: none; }
   .btn { min-height: 38px; padding: 8px 10px; }

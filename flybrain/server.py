@@ -59,6 +59,7 @@ from .brains import resolve_brain
 from .experiment import (VALIDATION_PANEL, gf_neuron_ids, honesty_info,
                          run_giant_fiber_experiment)
 from .llm_provider import make_llm_client
+from .causality import TrialRunner, causality_info, causality_payload
 from .missions import MissionRunner, missions_info
 from .spiking import simulate_spiking
 from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
@@ -272,6 +273,7 @@ def health_payload(conn, client, llm_available, normalize="post",
         "validation_panel": VALIDATION_PANEL,
         "honesty": honesty_info(brain_source),
         "missions": missions_info(),
+        "causality": causality_info(),
     }
 
 
@@ -334,6 +336,10 @@ class Session:
         # restores the user's ablation toggle after escape trials.
         self.mission = MissionRunner()
         self._gf_cut_before_mission: bool | None = None
+        # Viewer-placed / randomised trials: stimulus + measurement
+        # only (flybrain/causality.py); guided-tour missions are the
+        # demoted, labelled scripted-stimulus sequence.
+        self.trial = TrialRunner()
 
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
@@ -439,6 +445,7 @@ class Session:
             self.world.obstacles, self.world.foods, self.world.light_on = keep
             self.scenario_channels = {}
             self.mission.stop()
+            self.trial.stop()
             if self._gf_cut_before_mission is not None:
                 self.gf_cut = self._gf_cut_before_mission
                 self._gf_cut_before_mission = None
@@ -476,6 +483,28 @@ class Session:
         elif t == "run_gf_experiment":
             self.trigger_gf_experiment(
                 trials_per_cell=msg.get("trials_per_cell", 6))
+        elif t == "start_trial":
+            # Viewer-placed trial: exact position honoured (no
+            # threat pull-in clamp), outcome measured honestly.
+            self.mission.stop()
+            line = self.trial.start(
+                w, str(msg.get("kind", "")), msg.get("pos"),
+                gf_cut=self.gf_cut)
+            self._log_event("trial", line or
+                            f"unknown trial {msg.get('kind')!r} ignored")
+        elif t == "random_trial":
+            self.mission.stop()
+            import random as _random
+            seed = msg.get("seed")
+            if not isinstance(seed, int):
+                seed = _random.randrange(1_000_000)
+            line = self.trial.start(
+                w, "", None, randomise=True, seed=seed,
+                gf_cut=self.gf_cut)
+            self._log_event("trial", line or "random trial failed")
+        elif t == "stop_trial":
+            self.trial.stop()
+            self._log_event("trial", "trial stopped")
         elif t == "start_mission":
             mid = str(msg.get("mission", ""))
             world = self.mission.start(mid)
@@ -483,6 +512,7 @@ class Session:
                 self._log_event("mission",
                                 f"unknown mission {mid!r} ignored")
             else:
+                self.trial.stop()
                 if self._gf_cut_before_mission is None:
                     self._gf_cut_before_mission = self.gf_cut
                 self.world = world
@@ -822,6 +852,17 @@ class Session:
                     "Explain why the fly chose as it did in the "
                     "sugar vs bitter choice test.",
                     kind="explain")
+        # Live causality trace from this tick's real values, then
+        # trial measurement against the same sensory/commands.
+        causality = causality_payload(
+            tick=w.tick, state=state, mode=self.mode,
+            brain_source=self.brain_source, sensory=sensory,
+            channels=channels, conn=self.conn, final=sim.final,
+            components=commands_raw["components"], commands=commands,
+            commands_raw=commands_raw, gf_cut=self.gf_cut)
+        if not self.paused:
+            self.trial.update(w, sensory, commands, state,
+                              causality, dt)
         transition = (self._prev_state, state)
         if transition in MAJOR_TRANSITIONS and \
                 transition != self._last_auto_transition and \
@@ -878,6 +919,8 @@ class Session:
                                    "gf_cut": self.gf_cut},
             "gf_cut": self.gf_cut,
             "mission": self.mission.payload(),
+            "causality": causality,
+            "trial": self.trial.payload(),
             "experiment": self.experiment,
             "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
