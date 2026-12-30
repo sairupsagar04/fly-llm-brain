@@ -1,7 +1,7 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
 import { useEffect, useState } from 'react'
 import {
-  backendRef, isBrowserOwnedMode, useSimStore, type ControlMode,
+  backendRef, derivePills, isBrowserOwnedMode, useSimStore, type ControlMode,
 } from '../../store/useSimStore'
 import { Bar, Button, Chip, Notice, Section, Segmented, Stat } from '../../ui/primitives'
 import { tokens } from '../../ui/tokens'
@@ -53,13 +53,10 @@ export default function BrainBoard() {
   const llmModel = health?.llm?.model ?? health?.ollama.model ?? null
   const stripMd = (s: string) => s.replace(/[*_`#>]+/g, '')
   const live = connection === 'connected' || connection === 'connectome-only'
-  const connPill = connection === 'connected'
-    ? { cls: 'is-live', label: 'LIVE CONNECTOME' }
-    : connection === 'connectome-only'
-      ? { cls: 'is-connectome', label: 'CONNECTOME-ONLY' }
-      : connection === 'connecting'
-        ? { cls: 'is-reconnecting', label: 'RECONNECTING' }
-        : { cls: 'is-mock', label: 'MOCK / BROWSER MLP' }
+  // Pills derive from payload LLM status + last-known health, never
+  // from connection/health alone: a starved health poll or a mode
+  // switch must not read as CONNECTOME-ONLY / LLM OFFLINE·PENDING.
+  const pills = derivePills(connection, llm, health)
   return (
     <div className="ledger">
       <header className="ledger-header">
@@ -72,14 +69,8 @@ export default function BrainBoard() {
         </div>
         <div className="ledger-meta">
           <span className="status-pills">
-            <span className={`status-pill ${connPill.cls}`}>{connPill.label}</span>
-            <span className={`status-pill ${llm.status === 'ok' ? 'is-live' : ''}`}>
-              {llmProvider === 'inferway'
-                ? 'LLM INFERWAY FREE LANE'
-                : llmProvider === 'ollama'
-                  ? 'LLM LOCAL OLLAMA'
-                  : 'LLM OFFLINE'} · {llm.status.toUpperCase()}
-            </span>
+            <span className={`status-pill ${pills.connCls}`}>{pills.connLabel}</span>
+            <span className={`status-pill ${pills.llmCls}`}>{pills.llmLabel}</span>
           </span>
           <span>tick {tick}{seq !== null ? ` · seq ${seq}` : ''}</span>
         </div>
@@ -184,6 +175,9 @@ export default function BrainBoard() {
           <Bar label="PROX R" v={sensory.vision_right} color={tokens.slate} />
           <Bar label="ODOR L" v={sensory.odor_left} color={tokens.amber} />
           <Bar label="ODOR R" v={sensory.odor_right} color={tokens.amber} />
+          <Bar label="SWEET" v={sensory.taste_sweet ?? 0} color={tokens.amber} />
+          <Bar label="BITTER" v={sensory.taste_bitter ?? 0} color={tokens.danger} />
+          <Bar label="FEEDING" v={sensory.feeding ?? 0} color={tokens.amber} />
           <Bar label="LOOMING" v={sensory.looming} color={tokens.danger} />
           <Bar label="GROUND" v={sensory.ground} color={tokens.brown} />
           <Bar label="LIGHT" v={sensory.light} color={tokens.amber} />
@@ -191,7 +185,7 @@ export default function BrainBoard() {
       </Section>
 
       <Section title={<>LLM{llmModel ? ` (${llmProvider ?? 'llm'}:${llmModel})` : ''} · {llm.status}</>}>
-        {llm.status === 'offline' ? (
+        {llm.status === 'offline' && !pills.llmAvailable ? (
           <Notice>LLM offline — connectome running directly</Notice>
         ) : llm.status === 'pending' ? (
           <p className="llm-prompt">LLM {llm.kind ?? 'explain'} thinking
@@ -241,7 +235,7 @@ export default function BrainBoard() {
           : (
             <ul className="event-log">
               {events.map((e, i) => (
-                <li key={e.tick + '-' + i}>{e.text}</li>
+                <li key={`${e.epoch ?? 0}-${e.ord ?? e.tick + '-' + i}`}>{e.text}</li>
               ))}
             </ul>
           )}

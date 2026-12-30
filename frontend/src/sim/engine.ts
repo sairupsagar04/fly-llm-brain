@@ -17,11 +17,13 @@ export type FlightState = 'CRUISING' | 'AVOIDING' | 'FORAGING' | 'EVADING' | 'LA
 export type ObstacleKind = 'rock' | 'post' | 'bush' | 'tree' | 'branch' | 'flower'
 
 export interface Obstacle { id: number; pos: Vec3; radius: number; height: number; kind: ObstacleKind }
-export interface Food { id: number; pos: Vec3 }
+export interface Food { id: number; pos: Vec3; kind?: 'sugar' | 'bitter' }
 export interface Sensory {
   vision_left: number; vision_center: number; vision_right: number
   looming: number; odor_left: number; odor_right: number; odor: number
   ground: number; light: number
+  /** Backend gustatory channels (modelled); absent in browser fallback. */
+  taste_sweet?: number; taste_bitter?: number; feeding?: number
   /** raw ray distances (m) for the 7 compound-eye rays, left→right */
   ray_distances: number[]
 }

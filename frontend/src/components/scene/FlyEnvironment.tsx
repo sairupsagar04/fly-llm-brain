@@ -157,10 +157,15 @@ function PoseDriver() {
         v.heading = pose.heading; v.pitch = pose.pitch; v.roll = pose.roll
         v.quat = pose.quat; v.wingSpeed = pose.wingSpeed
         v.mode = pose.mode
-        v.tickAgeMs = Math.max(0, pose.targetAgeMs + 100)
+        // Truthful age of the newest tick (adaptive delay makes the
+        // old hardcoded +100 wrong in both directions).
+        v.tickAgeMs = Math.max(0, pose.newestAgeMs)
       }
       v.bufferDepth = poseBuffer.depth
-      v.seq = poseBuffer.lastSeq
+      // Store seq, not buffer high-water mark: after reset the
+      // buffer retains pre-reset seq to reject stale poses, but the
+      // displayed seq must already read reset (null).
+      v.seq = s.seq
       v.landed = simRef.sim.landed
       if (poseBuffer.snapCounter !== v.snapCounter) {
         v.snapCounter = poseBuffer.snapCounter
@@ -348,7 +353,7 @@ function PlacementGhost() {
     if (root.current.visible !== visible) root.current.visible = visible
     if (!visible || !point) return
     root.current.position.set(point[0], point[1], point[2])
-    if (food.current.visible !== (mode === 'food')) food.current.visible = mode === 'food'
+    if (food.current.visible !== (mode === 'food' || mode === 'bitter')) food.current.visible = mode === 'food' || mode === 'bitter'
     if (obstacle.current.visible !== (mode === 'obstacle')) obstacle.current.visible = mode === 'obstacle'
     if (threat.current.visible !== (mode === 'threat')) threat.current.visible = mode === 'threat'
     const pulse = reducedMotion ? 1 : 1 + Math.sin(clock.elapsedTime * 5) * 0.06

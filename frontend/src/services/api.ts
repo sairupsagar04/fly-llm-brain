@@ -19,7 +19,7 @@ export const wsUrl = wsBase
 
 const STATE_MAP: Record<string, FlightState> = {
   CRUISING: 'CRUISING', AVOIDING: 'AVOIDING', EVADING: 'EVADING',
-  FORAGING: 'FORAGING', LANDED: 'LANDED',
+  FORAGING: 'FORAGING', LANDED: 'LANDED', FEEDING: 'LANDED',
   APPROACHING: 'FORAGING', ESCAPING: 'EVADING', HOVERING: 'CRUISING',
 }
 
@@ -119,7 +119,10 @@ export function pickEvents(p: Record<string, any>, fallbackTick: number): SimEve
         : typeof e.message === 'string' ? e.message : ''
       if (!text.trim()) continue
       const tick = numOrUndef(e.tick) ?? fallbackTick
-      out.push({ tick, text: text.startsWith('t=') ? text : `t=${tick} | ${text}` })
+      out.push({
+        tick, seq: numOrUndef(e.seq) ?? numOrUndef(e.sequence),
+        text: text.startsWith('t=') ? text : `t=${tick} | ${text}`,
+      })
     }
   }
   return out.length > 0 ? out : undefined
@@ -161,7 +164,8 @@ export function normalizePayload(v: unknown): TickPayload | null {
           })),
         foods: (p.world.foods as any[])
           .filter(f => f && Array.isArray(f.pos))
-          .map((f, i): Food => ({ id: num(f.id, 20000 + i), pos: vec(f.pos) as Vec3 })),
+          .map((f, i): Food => ({ id: num(f.id, 20000 + i), pos: vec(f.pos) as Vec3,
+            kind: f.kind === 'bitter' ? 'bitter' : 'sugar' })),
         threat: Array.isArray(p.world.threat) ? vec(p.world.threat) as Vec3 : null,
         light_on: p.world.light_on !== false,
         counts: pickCounts(p),
@@ -182,6 +186,8 @@ export function normalizePayload(v: unknown): TickPayload | null {
       odor_left: num(p.sensory.odor_left, num(p.sensory.odor) / 2),
       odor_right: num(p.sensory.odor_right, num(p.sensory.odor) / 2),
       odor: num(p.sensory.odor), ground: num(p.sensory.ground), light: num(p.sensory.light, 0.85),
+      taste_sweet: num(p.sensory.taste_sweet), taste_bitter: num(p.sensory.taste_bitter),
+      feeding: num(p.sensory.feeding),
       ray_distances: Array.isArray(p.sensory.ray_distances)
         ? p.sensory.ray_distances.map((d: unknown) => (d === null ? Infinity : num(d, Infinity))) : [],
     },
@@ -201,6 +207,20 @@ export function normalizePayload(v: unknown): TickPayload | null {
       reasoning: String(p.llm.reasoning ?? ''),
       latency_ms: num(p.llm.latency_ms),
       provenance: String(p.llm.provenance ?? 'none'),
+      // Phase 3 grounding fields: dropping these broke the pending
+      // elapsed timer and once-per-request completion logging, and
+      // left the pill with nothing but a bare PENDING to show.
+      request_id: numOrUndef(p.llm.request_id),
+      kind: typeof p.llm.kind === 'string' ? p.llm.kind : undefined,
+      pending_since_ms: numOrUndef(p.llm.pending_since_ms) ?? null,
+      grounding: p.llm.grounding && typeof p.llm.grounding === 'object'
+        ? {
+            validated: !!p.llm.grounding.validated,
+            rejected_numbers: Array.isArray(p.llm.grounding.rejected_numbers)
+              ? p.llm.grounding.rejected_numbers.map(String) : [],
+            snapshot_tick: numOrUndef(p.llm.grounding.snapshot_tick) ?? null,
+          }
+        : null,
     },
     training: p.training && typeof p.training === 'object' ? p.training : undefined,
     pathways,
@@ -286,8 +306,13 @@ export function connectBackend(
 
   async function pollHealth() {
     const h = await fetchHealth()
+    // A timed-out/failed poll (spiking ticks starving /health) is
+    // absence of evidence: keep last-known availability and health.
+    // Treating null as "LLM unavailable" degraded the pills to
+    // CONNECTOME-ONLY / LLM OFFLINE while ticks were fine.
+    if (!h) return h
     onHealth(h)
-    llmAvailable = !!(h?.llm?.available ?? h?.ollama.available)
+    llmAvailable = !!(h.llm?.available ?? h.ollama.available)
     if (ws && ws.readyState === WebSocket.OPEN) onStatus(statusForOpen())
     return h
   }
@@ -316,7 +341,16 @@ export function connectBackend(
     ws.onmessage = (e) => {
       try {
         const payload = normalizePayload(JSON.parse(String(e.data)))
-        if (payload) onPayload(payload)
+        if (!payload) return
+        // Tick payload is primary LLM evidence: non-offline status
+        // proves the lane is up even if health polls are starving.
+        // (Offline payload alone never downgrades here — health
+        // positively reporting unavailable decides that.)
+        if (payload.llm.status !== 'offline' && !llmAvailable) {
+          llmAvailable = true
+          onStatus('connected')
+        }
+        onPayload(payload)
       } catch { /* ignore malformed tick */ }
     }
     ws.onerror = () => { /* onclose handles reconnect */ }

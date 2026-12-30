@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  appendEvent, backendRef, currentThreatPos, dedupePathways, mergeBackendEvents,
-  nextStableState, sameFoods, sameObstacles, shouldPublishTelemetry, simRef,
-  useSimStore, MAX_EVENTS, type StableState, type TickPayload,
+  appendEvent, backendRef, currentThreatPos, dedupePathways, derivePills,
+  mergeBackendEvents, nextStableState, reconcileWorldEcho, sameFoods,
+  sameObstacles, shouldPublishTelemetry, simRef, sortEvents,
+  useSimStore, MAX_EVENTS, PENDING_WORLD_MS,
+  type BackendHealth, type StableState, type TickPayload,
 } from './useSimStore'
 import { createSim, seedGenome, stepSim, terrainHeight, swoopThreat, type Env } from '../sim/engine'
 import { placementLanding, resolvePlacementPoint } from '../sim/placement'
@@ -22,6 +24,10 @@ function resetStore() {
     connection: 'connected', paused: false, cameraMode: 'chase',
     threatActive: false, threatPos: null, backendMode: null,
     decoderCalibration: null, commandComponents: null,
+    seq: null, health: null,
+    llm: { status: 'offline', prompt_summary: '', sensory_injection: {},
+      interpreted_intent: '', active_neurons: [], reasoning: '',
+      latency_ms: 0, provenance: 'none' },
   })
 }
 beforeEach(resetStore)
@@ -306,5 +312,156 @@ describe('performance + audit leftovers', () => {
     s = nextStableState(s, 'FORAGING'); s = nextStableState(s, 'FORAGING')
     expect(s.shown).toBe('FORAGING')
     s = nextStableState(s, 'EVADING'); expect(s.shown).toBe('EVADING')
+  })
+})
+
+const healthOk = (): BackendHealth => ({
+  llm_status: 'connected', connectome: null,
+  ollama: { available: true, model: 'm' },
+  llm_provider: 'inferway',
+  llm: { provider: 'inferway', available: true, model: 'm' },
+})
+const llmPending = {
+  status: 'pending' as const, prompt_summary: '', sensory_injection: {},
+  interpreted_intent: '', active_neurons: [], reasoning: '',
+  latency_ms: 0, provenance: 'inferway:m', request_id: 3, kind: 'explain',
+}
+
+describe('frontend truth: pills never degrade on absent evidence', () => {
+  it('derivePills: PENDING payload + degraded connection still reads live', () => {
+    const pills = derivePills('connectome-only',
+      { ...llmPending }, null)
+    expect(pills.connLabel).toBe('LIVE CONNECTOME')
+    expect(pills.llmLabel).toBe('LLM · PENDING') // never LLM OFFLINE·PENDING
+    expect(pills.llmAvailable).toBe(true)
+  })
+
+  it('derivePills: offline payload + available health = idle lane, live', () => {
+    const pills = derivePills('connectome-only',
+      { ...llmPending, status: 'offline' }, healthOk())
+    expect(pills.connLabel).toBe('LIVE CONNECTOME')
+    expect(pills.llmLabel).toBe('LLM INFERWAY FREE LANE · IDLE')
+  })
+
+  it('derivePills: truly offline (payload + health agree) stays connectome-only', () => {
+    const h = healthOk(); h.llm!.available = false; h.ollama.available = false
+    const pills = derivePills('connectome-only',
+      { ...llmPending, status: 'offline' }, h)
+    expect(pills.connLabel).toBe('CONNECTOME-ONLY')
+    expect(pills.llmLabel).toContain('OFFLINE')
+  })
+
+  it('null health poll keeps last-known health; mode switch keeps pills', () => {
+    S().setHealth(healthOk())
+    S().setTelemetry(payload({ llm: llmPending }))
+    expect(S().connection).toBe('connected')
+    S().setHealth(null) // starved /health in spiking mode
+    expect(S().health?.llm?.available).toBe(true)
+    S().setControlMode('connectome_spiking')
+    expect(S().connection).toBe('connected')
+    expect(S().llm.status).toBe('pending')
+    // health-derived downgrade cannot override pending evidence
+    S().setConnection('connectome-only')
+    expect(S().connection).toBe('connected')
+  })
+
+  it('pending payload upgrades a degraded connection immediately', () => {
+    useSimStore.setState({ connection: 'connectome-only' })
+    S().setTelemetry(payload({ llm: llmPending }))
+    expect(S().connection).toBe('connected')
+  })
+})
+
+describe('frontend truth: optimistic counts vs stale world echo', () => {
+  const world = (obstacles: number) => ({
+    obstacles: Array.from({ length: obstacles }, (_, i) => ({
+      id: i + 1, kind: 'rock' as const, pos: [i, 0, 0] as [number, number, number],
+      radius: 0.5, height: 0.5,
+    })),
+    foods: [], threat: null, light_on: true,
+    counts: { foods: 0, obstacles },
+  })
+
+  it('-Obs: stale echo does not resurrect the removed obstacle/count', () => {
+    S().addObstacle(); S().addObstacle()
+    expect(S().counts.obstacles).toBe(2)
+    S().removeObstacle()
+    expect(S().counts.obstacles).toBe(1) // immediate
+    // in-flight echo from before the removal (still 2)
+    S().setTelemetry(payload({ tick: 501, world: world(2) }))
+    expect(S().counts.obstacles).toBe(1)
+    expect(S().obstacles).toHaveLength(1)
+    // reconciling echo (1) is accepted as backend truth
+    S().setTelemetry(payload({ tick: 502, world: world(1) }))
+    expect(S().counts.obstacles).toBe(1)
+    expect(S().obstacles).toHaveLength(1)
+  })
+
+  it('Clear: stale echo does not resurrect cleared objects', () => {
+    S().addObstacle(); S().dropFood()
+    S().clearObjects()
+    expect(S().counts).toEqual({ foods: 0, obstacles: 0 })
+    S().setTelemetry(payload({ tick: 501, world: world(1) }))
+    expect(S().counts).toEqual({ foods: 0, obstacles: 0 })
+    expect(S().obstacles).toEqual([])
+  })
+
+  it('pending window expiry returns truth to the backend', () => {
+    const t0 = performance.now()
+    const spy = vi.spyOn(performance, 'now').mockReturnValue(t0)
+    try {
+      S().addObstacle()
+      expect(reconcileWorldEcho({ foods: 0, obstacles: 0 }, false, t0)).toBe('stale')
+      expect(reconcileWorldEcho({ foods: 0, obstacles: 0 }, false,
+        t0 + PENDING_WORLD_MS + 1)).toBe('accept')
+    } finally { spy.mockRestore() }
+  })
+})
+
+describe('frontend truth: chronological event log', () => {
+  it('late backend line with older tick slots below newer lines', () => {
+    S().logEvent('user action') // tick 100
+    const merged = mergeBackendEvents(S().events, [
+      { tick: 90, text: 't=90 | older backend line' },
+      { tick: 110, text: 't=110 | newer backend line' },
+    ])
+    expect(merged.map(e => e.tick)).toEqual([110, 100, 90])
+  })
+
+  it('same-tick lines keep insertion order, newest first', () => {
+    let ev = appendEvent([], { tick: 5, text: 't=5 | first', kind: 'user' })
+    ev = appendEvent(ev, { tick: 5, text: 't=5 | second', kind: 'user' })
+    expect(ev.map(e => e.text)).toEqual(['t=5 | second', 't=5 | first'])
+    expect(sortEvents(ev)).toEqual(ev)
+  })
+
+  it('user line stamps newest backend tick, not throttled HUD tick', () => {
+    S().setTelemetry(payload({ tick: 5000 }))
+    useSimStore.setState({ tick: 4980 }) // HUD publish lagging behind
+    S().logEvent('clicked now')
+    expect(S().events[0].tick).toBe(5000)
+  })
+})
+
+describe('frontend truth: reset immediate UI + seq', () => {
+  it('tick/seq/state reset in the click; stale tick dropped; echo accepted', () => {
+    S().setTelemetry(payload({ tick: 500, seq: 900, state: 'EVADING' }))
+    expect(S().seq).toBe(900)
+    S().resetFly()
+    expect(S().tick).toBe(0)
+    expect(S().seq).toBeNull()
+    expect(S().state).toBe('CRUISING')
+    expect(S().stableState.shown).toBe('CRUISING')
+    expect(S().events[0].text).toContain('t=0 | reset fly')
+    // stale pre-reset tick in flight must not resurrect the old run
+    S().setTelemetry(payload({ tick: 501, seq: 901, state: 'EVADING' }))
+    expect(S().tick).toBe(0)
+    expect(S().seq).toBeNull()
+    // first post-reset echo (tick + seq restarted) is accepted
+    S().setTelemetry(payload({ tick: 2, seq: 2, state: 'CRUISING' }))
+    expect(S().tick).toBe(2)
+    expect(S().seq).toBe(2)
+    // post-reset lines sort above the previous run despite low tick
+    expect(S().events[0].text).toContain('reset fly')
   })
 })

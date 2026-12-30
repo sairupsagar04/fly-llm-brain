@@ -150,3 +150,25 @@ describe('normalizePayload Fix 1 contract (defensive)', () => {
     expect(p.world!.light_on).toBe(false)
   })
 })
+
+describe('normalizePayload LLM truth fields', () => {
+  it('preserves request_id/kind/pending_since/grounding + event seq', () => {
+    const p = normalizePayload({
+      ...baseTick,
+      llm: {
+        status: 'pending', request_id: 9, kind: 'explain',
+        pending_since_ms: 1_700_000_000_000,
+        grounding: { validated: true, rejected_numbers: [42], snapshot_tick: 40 },
+      },
+      events: [{ tick: 41, seq: 1041, text: 'backend note' }],
+    })!
+    expect(p.llm.status).toBe('pending')
+    expect(p.llm.request_id).toBe(9)
+    expect(p.llm.kind).toBe('explain')
+    expect(p.llm.pending_since_ms).toBe(1_700_000_000_000)
+    expect(p.llm.grounding).toEqual(
+      { validated: true, rejected_numbers: ['42'], snapshot_tick: 40 })
+    expect(p.events).toEqual(
+      [{ tick: 41, seq: 1041, text: 't=41 | backend note' }])
+  })
+})

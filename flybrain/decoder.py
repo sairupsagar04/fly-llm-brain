@@ -104,8 +104,8 @@ POPULATION_GAINS = {"turn": 4.0, "thrust": 14.0, "escape": 5.0,
                     "walk": 6.0, "proboscis_extend": 6.0}
 # Bilateral-difference interface coefficients. Odor: approach --
 # turn toward the stronger antenna, saturating in the antenna
-# difference (world antenna differences are only ~0.02 for a food
-# 3.5 m away at 0.6 rad bearing, hence the 0.02 scale; a one-sided
+# difference (world antenna differences are only ~0.018 for a food
+# 3.5 m away at 0.6 rad bearing, hence the 0.016 scale; a one-sided
 # channel stimulus saturates at the coefficient). The odor term is
 # gated by mean odor strength (floor 0.15, full at 0.40) so the
 # ~0.004 antenna difference from distant default foods in cruise
@@ -121,11 +121,24 @@ POPULATION_GAINS = {"turn": 4.0, "thrust": 14.0, "escape": 5.0,
 # within 4 ticks after the command filter, so this term guarantees
 # the reflex while the breakdown shows exactly how much is hand-set.
 BILATERAL_COEFFICIENTS = {
-    "odor_turn": 0.5, "odor_diff_scale": 0.02,
+    # diff_scale 0.016 (was 0.02): odor soft-cap pooling (world
+    # ODOR_CAP, fix B) compresses antenna differences ~13% at
+    # placement distances (0.0208 -> 0.0181 at 3.5 m left); this
+    # restores the calibrated odor turn without re-saturating.
+    "odor_turn": 0.5, "odor_diff_scale": 0.016,
     "odor_gate_floor": 0.15, "odor_gate_span": 0.25,
     "vision_turn": 0.38, "vision_diff_scale": 0.25,
     "vision_center_turn": 0.9, "vision_center_floor": 0.45,
     "looming_escape": 0.55,
+    # Gustatory valence (fix B, interface/modelled -- the extract
+    # has no gustatory or proboscis neurons, so none of this is
+    # connectome output): bitter turns the fly away from the bitter
+    # source's side (dead-ahead tie-breaks right, labelled like the
+    # vision-centre tie-break), suppresses thrust and proboscis;
+    # feeding (sugar within range, world._taste) extends proboscis.
+    "bitter_turn": 0.45, "bitter_thrust": 0.3,
+    "feeding_proboscis": 0.85, "sweet_proboscis": 0.45,
+    "bitter_proboscis": 0.85,
 }
 CALIBRATION_KIND = "population_mean_interface_calibration_not_biology"
 INTERFACE_KIND = "interface_not_connectome_not_biology"
@@ -204,9 +217,13 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
         },
         "bilateral_coefficients": dict(BILATERAL_COEFFICIENTS),
         "bilateral_kind": INTERFACE_KIND,
-        "note": "Population gains, E/I rebalancing and the "
+        "note": "Population gains, E/I rebalancing, the "
                 "bilateral-difference term (odor approach, vision "
-                "avoid, looming escape floor) are hand-set "
+                "avoid, looming escape floor) and the gustatory "
+                "valence terms (bitter turn/thrust/proboscis "
+                "suppression, feeding proboscis extension -- the "
+                "extract has no gustatory/proboscis neurons) are "
+                "hand-set "
                 "interface calibration, NOT connectome output and "
                 "NOT biology. Every tick payload splits turn/escape "
                 "into connectome vs interface components "
@@ -301,11 +318,31 @@ def decode_calibrated(population: dict, channels: dict,
     center_dir = -1.0 if vision_diff < -0.02 else 1.0
     turn_center = bil["vision_center_turn"] * center_excess * center_dir
     escape_looming = bil["looming_escape"] * ch("looming")
+    # Gustatory interface terms (modelled, see coefficients note).
+    taste_bitter = ch("taste_bitter")
+    bitter_side = _clamp(float(channels.get("bitter_side", 0.0) or 0.0),
+                         -1.0, 1.0)
+    feeding = ch("feeding")
+    if abs(bitter_side) < 0.2:
+        turn_bitter = bil["bitter_turn"] * taste_bitter  # tie: right
+    else:
+        turn_bitter = -bil["bitter_turn"] * taste_bitter * bitter_side
+    thrust_bitter = -bil["bitter_thrust"] * taste_bitter
+    proboscis_conn = proboscis
+    proboscis_feeding = bil["feeding_proboscis"] * feeding
+    proboscis_sweet = bil["sweet_proboscis"] * ch("taste_sweet") \
+        * (1.0 - taste_bitter)
+    proboscis_bitter = -bil["bitter_proboscis"] * taste_bitter
+    proboscis_pre = proboscis_conn + proboscis_feeding \
+        + proboscis_sweet + proboscis_bitter
+    proboscis = _clamp(proboscis_pre, 0.0, 1.0)
 
-    turn_pre = turn_conn + turn_odor + turn_vision + turn_center
+    turn_pre = turn_conn + turn_odor + turn_vision + turn_center \
+        + turn_bitter
     escape_pre = escape_conn + escape_looming
     turn = _clamp(turn_pre)
-    thrust_signed = _clamp(thrust_conn)
+    thrust_pre = thrust_conn + thrust_bitter
+    thrust_signed = _clamp(thrust_pre)
     escape = _clamp(escape_pre, 0.0, 1.0)
     # Climb is an actuator mapping, not a readout: thrust lifts,
     # escape lifts harder, cruise thrust alone roughly holds height
@@ -334,7 +371,9 @@ def decode_calibrated(population: dict, channels: dict,
                 "interface_odor": turn_odor,
                 "interface_vision": turn_vision,
                 "interface_vision_center": turn_center,
-                "interface_total": turn_odor + turn_vision + turn_center,
+                "interface_bitter": turn_bitter,
+                "interface_total": turn_odor + turn_vision + turn_center
+                                   + turn_bitter,
                 "pre_clamp_total": turn_pre,
                 "total_raw": turn,
             },
@@ -356,9 +395,21 @@ def decode_calibrated(population: dict, channels: dict,
             },
             "thrust": {
                 "connectome": thrust_conn,
-                "interface_total": 0.0,
-                "pre_clamp_total": thrust_conn,
+                "interface_bitter": thrust_bitter,
+                "interface_total": thrust_bitter,
+                "pre_clamp_total": thrust_pre,
                 "total_raw": thrust_signed,
+            },
+            "proboscis_extend": {
+                "connectome": proboscis_conn,
+                "interface_feeding": proboscis_feeding,
+                "interface_sweet": proboscis_sweet,
+                "interface_bitter": proboscis_bitter,
+                "interface_total": proboscis_feeding + proboscis_sweet
+                                   + proboscis_bitter,
+                "pre_clamp_total": proboscis_pre,
+                "total_raw": proboscis,
+                "kind": "modelled_feeding_interface_not_connectome",
             },
             "climb": {
                 "connectome_flight_minus_walk": g("flight") - g("walk"),

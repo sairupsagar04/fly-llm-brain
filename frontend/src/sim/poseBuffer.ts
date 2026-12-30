@@ -21,8 +21,19 @@ import type { Vec3 } from './engine'
  */
 
 export const INTERP_DELAY_MS = 100
-/** How far past the newest tick we may extrapolate before holding. */
-export const MAX_EXTRAP_MS = 200
+/** Adaptive delay ceiling: bursty ticks (spiking mode) widen the
+ *  interpolation delay so the render target stays bracketed instead
+ *  of extrapolating every cycle — at the cost of added latency,
+ *  which beats pose-age spikes + overshoot-and-snap-back. */
+export const MAX_INTERP_DELAY_MS = 260
+/** How far past the newest tick we may extrapolate before holding.
+ *  Was 200 ms: at cruise speed that overshoots ~0.4 m then snaps
+ *  back when the stalled tick lands (age spikes 292–409 ms). */
+export const MAX_EXTRAP_MS = 120
+/** Extrapolation velocity decays with this time constant, so the
+ *  fly eases to a stop instead of running at full speed into a
+ *  stall and jerking backwards on resume. */
+export const EXTRAP_TAU_MS = 80
 /** A positional jump larger than this between ticks is a reset/teleport. */
 export const SNAP_DISTANCE_M = 4
 /** A tick gap longer than this (reconnect, long stall) re-anchors. */
@@ -55,6 +66,10 @@ export interface InterpolatedPose {
   mode: PoseSampleMode
   /** ms between the render target time and the newest tick (negative = behind). */
   targetAgeMs: number
+  /** Interpolation delay actually used for this sample. */
+  delayMs: number
+  /** Truthful age of the newest tick at render time (now − newest). */
+  newestAgeMs: number
 }
 
 export const wrapAngle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
@@ -114,12 +129,16 @@ const lerp = (a: number, b: number, t: number) => a + (b - a) * t
 const dist = (a: Vec3, b: Vec3) =>
   Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
 
-function poseOf(s: PoseSample, mode: PoseSampleMode, targetAgeMs: number): InterpolatedPose {
+function poseOf(
+  s: PoseSample, mode: PoseSampleMode, targetAgeMs: number,
+  delayMs: number, newestAgeMs: number,
+): InterpolatedPose {
   return {
     pos: [...s.pos] as Vec3, vel: [...s.vel] as Vec3,
     heading: s.heading, pitch: s.pitch, roll: s.roll,
     wingSpeed: s.wingSpeed,
     quat: quatFromPose(s.heading, s.pitch, s.roll), mode, targetAgeMs,
+    delayMs, newestAgeMs,
   }
 }
 
@@ -129,6 +148,25 @@ export class PoseBuffer {
    *  so the camera can re-anchor instantly instead of gliding across. */
   snapCounter = 0
   lastSeq: number | null = null
+  /** Recent inter-tick gaps (ms) driving the adaptive delay. */
+  private gaps: number[] = []
+  private smoothedDelayMs = INTERP_DELAY_MS
+
+  /** Delay that keeps the render target bracketed at the observed
+   *  tick cadence: p90 gap + margin, clamped, smoothed per push so
+   *  it cannot jitter frame to frame. */
+  get effectiveDelayMs(): number { return this.smoothedDelayMs }
+  private noteGap(gapMs: number): void {
+    if (gapMs < 10 || gapMs > 1000) return // snap/stall, not cadence
+    this.gaps.push(gapMs)
+    if (this.gaps.length > 24) this.gaps.shift()
+    if (this.gaps.length < 4) return
+    const sorted = [...this.gaps].sort((a, b) => a - b)
+    const p90 = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.9))]
+    const target = Math.max(INTERP_DELAY_MS,
+      Math.min(MAX_INTERP_DELAY_MS, p90 + 25))
+    this.smoothedDelayMs += (target - this.smoothedDelayMs) * 0.25
+  }
 
   get depth(): number { return this.samples.length }
   get newest(): PoseSample | null { return this.samples[this.samples.length - 1] ?? null }
@@ -137,6 +175,8 @@ export class PoseBuffer {
     if (this.samples.length > 0 && snap) this.snapCounter += 1
     this.samples = []
     this.lastSeq = null
+    this.gaps = []
+    this.smoothedDelayMs = INTERP_DELAY_MS
   }
 
   /**
@@ -167,6 +207,7 @@ export class PoseBuffer {
         this.lastSeq = sample.seq ?? null
         return 'snapped'
       }
+      this.noteGap(sample.tMs - prev.tMs)
     }
     this.samples.push(sample)
     if (sample.seq !== undefined) this.lastSeq = sample.seq
@@ -187,12 +228,15 @@ export class PoseBuffer {
 
   /**
    * Sample the visual pose for a frame rendered at `nowMs`
-   * (performance.now() domain), INTERP_DELAY_MS behind real time.
+   * (performance.now() domain), behind real time by the adaptive
+   * delay (explicit delayMs overrides, for tests).
    */
-  sampleAt(nowMs: number, delayMs = INTERP_DELAY_MS): InterpolatedPose | null {
+  sampleAt(nowMs: number, delayMs?: number): InterpolatedPose | null {
     const n = this.samples.length
     if (n === 0) return null
     const newest = this.samples[n - 1]
+    const delay = delayMs ?? this.smoothedDelayMs
+    const newestAgeMs = nowMs - newest.tMs
     // Render-head clamp (clock skew/drift guard): the render target is
     // delayMs behind the client clock and never ahead of
     // newest+MAX_EXTRAP, so a stalled/skewed timeline extrapolates at
@@ -200,21 +244,25 @@ export class PoseBuffer {
     // the client clock, bracketing still works — just with more delay.
     // Empty buffer returned above; a paused backend stops pushing, so
     // the same clamp-then-hold path applies.
-    const rawTarget = nowMs - delayMs
+    const rawTarget = nowMs - delay
     const target = Math.min(rawTarget, newest.tMs + MAX_EXTRAP_MS)
     const targetAgeMs = rawTarget - newest.tMs
     this.prune(target)
     const first = this.samples[0]
 
     // Render target before the oldest tick (startup): hold the first pose.
-    if (target <= first.tMs) return poseOf(first, 'hold', targetAgeMs)
+    if (target <= first.tMs) return poseOf(first, 'hold', targetAgeMs, delay, newestAgeMs)
 
     // Render target past the newest tick (tick stall): extrapolate with
     // the last velocity / heading rate, clamped to MAX_EXTRAP_MS, then
     // hold — the fly must never run away on a dead connection.
     if (target >= newest.tMs) {
       const aheadMs = Math.min(target - newest.tMs, MAX_EXTRAP_MS)
-      const aheadS = aheadMs / 1000
+      // Damped extrapolation: integrate decaying velocity
+      // (tau·(1−e^(−t/tau))) so a stall eases the fly to a stop
+      // within ~tau of travel instead of full-speed overshoot.
+      const aheadS = (EXTRAP_TAU_MS *
+        (1 - Math.exp(-aheadMs / EXTRAP_TAU_MS))) / 1000
       let headingRate = 0
       if (this.samples.length >= 2) {
         const prev = this.samples[this.samples.length - 2]
@@ -237,7 +285,7 @@ export class PoseBuffer {
         wingSpeed: newest.wingSpeed,
         quat: quatFromPose(newest.heading + headingRate * aheadS, newest.pitch, newest.roll),
         mode: held ? 'hold' : 'extrap',
-        targetAgeMs,
+        targetAgeMs, delayMs: delay, newestAgeMs,
       }
     }
 
@@ -257,12 +305,12 @@ export class PoseBuffer {
             quatFromPose(a.heading, a.pitch, a.roll),
             quatFromPose(b.heading, b.pitch, b.roll), t),
           mode: 'interp',
-          targetAgeMs,
+          targetAgeMs, delayMs: delay, newestAgeMs,
         }
       }
     }
     // Unreachable given the guards above; hold newest rather than crash.
-    return poseOf(newest, 'hold', targetAgeMs)
+    return poseOf(newest, 'hold', targetAgeMs, delay, newestAgeMs)
   }
 }
 
@@ -288,11 +336,14 @@ export class ServerClockMapper {
       this.offsetMs = observed
       return receiveMs
     }
-    // Slow clock drift: slew the offset toward observed by at most
-    // 5 ms per tick once drift exceeds 50 ms, so mapped tick times
-    // never jump (a jump would look like a stall or a teleport).
+    // Clock drift / latency shift: slew the offset toward observed
+    // once drift exceeds 50 ms, faster for large drift (a 300 ms
+    // latency step at 5 ms/tick left mapped ticks ~300 ms stale for
+    // over a second — the pose-age spike). Caps stay well under the
+    // 55 ms tick spacing, so mapped times never jump or go stale.
     if (Math.abs(drift) > 50) {
-      this.offsetMs += Math.max(-5, Math.min(5, drift))
+      const cap = Math.abs(drift) > 200 ? 25 : Math.abs(drift) > 100 ? 10 : 5
+      this.offsetMs += Math.max(-cap, Math.min(cap, drift))
     }
     return serverTimeMs + this.offsetMs
   }

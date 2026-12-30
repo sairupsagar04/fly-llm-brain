@@ -5,7 +5,8 @@ import TacticalToolbar from './components/hud/TacticalToolbar'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import {
-  backendRef, isBrowserOwnedMode, poseBuffer, serverClock, simRef, useSimStore,
+  acceptBackendPayload, backendRef, isBrowserOwnedMode, poseBuffer,
+  serverClock, simRef, useSimStore,
 } from './store/useSimStore'
 import { createSim } from './sim/engine'
 
@@ -22,6 +23,10 @@ export default function App() {
   useEffect(() => {
     const client = connectBackend(
       p => {
+        // Stale pre-reset tick already in flight when Reset was
+        // clicked: drop it whole — pose, simRef and telemetry —
+        // or it resurrects the old run over the immediate reset.
+        if (!acceptBackendPayload(p)) return
         // Browser-owned modes (reflex / evolved MLP): the local engine
         // steers even with the backend connected. Backend ticks are
         // meta-only there — they must not overwrite the local pose,

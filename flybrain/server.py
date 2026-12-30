@@ -67,6 +67,12 @@ from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
 
 ROOT = Path(__file__).resolve().parent.parent
 TICK_HZ = 18
+# Last LLM fallback reason across sessions, surfaced in /health so a
+# template_fallback_not_llm is diagnosable without a live WS session
+# (fix A: previously the reason was discarded entirely). Enum-like
+# strings only -- validator_rejected:<numbers> / provider_error:<...>
+# / empty_output / no_llm_client; never keys, headers or prompt text.
+_LAST_LLM_FALLBACK: dict = {"reason": None, "at_unix": None}
 # Persistent-state step budgets per tick. Rate: 4 steps x 18 Hz = 72
 # integration steps/s carried across ticks (was 12 steps from a=0 every
 # tick); steady state is the same fixed point, reached by integration.
@@ -179,7 +185,8 @@ def persistent_state_info() -> dict:
 def health_payload(conn, client, llm_available, normalize="post",
                    tick_stats: TickStats | None = None,
                    llm_provider: str | None = None,
-                   brain_spec: dict | None = None) -> dict:
+                   brain_spec: dict | None = None,
+                   llm_last_fallback: dict | None = None) -> dict:
     spec = brain_spec or {}
     brain_source = spec.get("brain_source") or conn.load_report.get(
         "brain_source", "malecns" if "MaleCNS" in conn.source_label
@@ -232,7 +239,16 @@ def health_payload(conn, client, llm_available, normalize="post",
                     getattr(client, "provider", None) if client else "none"),
                 "available": bool(client and llm_available),
                 "model": client.model if client else None,
-                "host": client.host if client else None},
+                "host": client.host if client else None,
+                # Why the most recent Explain/scenario fell back to
+                # the template (None if the last one was real LLM
+                # output or none has run). "LLM OK" availability and
+                # grounded-output success are different facts; this
+                # keeps them from being conflated again.
+                "last_fallback_reason": (
+                    llm_last_fallback or _LAST_LLM_FALLBACK)["reason"],
+                "last_fallback_at_unix": (
+                    llm_last_fallback or _LAST_LLM_FALLBACK)["at_unix"]},
         "ollama": {"available": bool(client and llm_available),
                    "model": client.model if client else None,
                    "host": client.host if client else None},
@@ -276,7 +292,7 @@ class Session:
                     "reasoning": "", "latency_ms": 0,
                     "provenance": "none", "request_id": 0,
                     "kind": "idle", "pending_since_ms": None,
-                    "grounding": None}
+                    "grounding": None, "fallback_reason": None}
         self._llm_task: asyncio.Task | None = None
         self._last_llm_at = 0.0
         self._llm_request_id = 0
@@ -309,11 +325,16 @@ class Session:
         pos = msg.get("pos") or [0, 0, 0]
         x, z = float(pos[0]), float(pos[2])
         if t == "place_food":
+            # kind: "sugar" (default, feeding) | "bitter" (gustatory
+            # rejection control, fix B). Unknown kinds read as sugar.
+            kind = str(msg.get("kind", "sugar"))
+            if kind not in ("sugar", "bitter"):
+                kind = "sugar"
             w.next_id += 1
             w.foods = (w.foods + [Food(w.next_id,
-                        [x, terrain_height(x, z) + 0.32, z])])[-6:]
+                        [x, terrain_height(x, z) + 0.32, z], kind)])[-6:]
             self._log_event("place_food",
-                            f"food placed at ({x:.1f}, {z:.1f})")
+                            f"{kind} placed at ({x:.1f}, {z:.1f})")
         elif t == "place_obstacle":
             kind = str(msg.get("kind", "rock"))
             if kind not in PLACED_OBSTACLE_DIMS:
@@ -430,7 +451,8 @@ class Session:
         monotonic request_id the UI logs exactly once.
         """
         if self.client is None:
-            self.llm = {**self.llm, "status": "offline"}
+            self.llm = {**self.llm, "status": "offline",
+                        "fallback_reason": "no_llm_client"}
             return
         if self._llm_task and not self._llm_task.done():
             return
@@ -442,7 +464,7 @@ class Session:
                     "prompt_summary": scenario, "request_id": rid,
                     "kind": kind,
                     "pending_since_ms": int(time.time() * 1000),
-                    "grounding": None}
+                    "grounding": None, "fallback_reason": None}
         self._log_event("llm", f"LLM {kind} #{rid} started "
                                f"(snapshot tick {snapshot.get('tick')})")
         self._llm_task = asyncio.create_task(
@@ -475,6 +497,18 @@ class Session:
                 snapshot, kind, injection, scenario)
             offline = prov.endswith("_not_llm") and \
                 reading_prov.endswith("_not_llm")
+            # Combined, diagnosable fallback reason: readout reason
+            # (validator/provider/empty) plus scenario-translation
+            # fallback when the injection itself was keyword-derived.
+            reasons = []
+            if grounding.get("fallback_reason"):
+                reasons.append(grounding["fallback_reason"])
+            if reading_prov.endswith("_not_llm"):
+                reasons.append("scenario_translation_fallback")
+            fallback_reason = ";".join(reasons) or None
+            _LAST_LLM_FALLBACK["reason"] = fallback_reason
+            _LAST_LLM_FALLBACK["at_unix"] = (
+                int(time.time()) if fallback_reason else None)
             self.llm = {
                 "status": "offline" if offline else "ok",
                 "prompt_summary": scenario,
@@ -486,10 +520,16 @@ class Session:
                 "provenance": f"{reading_prov} / {prov}",
                 "request_id": rid, "kind": kind,
                 "pending_since_ms": None, "grounding": grounding,
+                "fallback_reason": fallback_reason,
             }
         except Exception as exc:  # LLM failure never kills the sim
+            _LAST_LLM_FALLBACK["reason"] = \
+                f"provider_error:{exc.__class__.__name__}"
+            _LAST_LLM_FALLBACK["at_unix"] = int(time.time())
             self.llm = {**self.llm, "status": "offline",
                         "pending_since_ms": None,
+                        "fallback_reason":
+                            _LAST_LLM_FALLBACK["reason"],
                         "provenance": f"error:{exc.__class__.__name__}"}
 
     _last_motor: dict = {}
@@ -590,7 +630,16 @@ class Session:
                 f"State changed {self._prev_state} -> {state}",
                 kind="explain")
         self._prev_state = state
-        pathways = pathways_payload(self.conn, sim)
+        # Pathways graph is a 3 Hz UI readout, not motor control:
+        # recomputing top-edges every tick starved Render (389 ms
+        # tick, pose-age spikes). Cache 6 ticks, label its tick.
+        cached = getattr(self, "_pathways_cache", None)
+        if cached is None or w.tick - cached[0] >= 6 or w.tick < cached[0]:
+            pathways = pathways_payload(self.conn, sim)
+            pathways["pathways_tick"] = w.tick
+            self._pathways_cache = (w.tick, pathways)
+        else:
+            pathways = cached[1]
         # Exact snapshot Explain cites (Phase 3 grounding): the same
         # 8 panel sensors + commands + components the UI shows.
         self._last_snapshot = {
@@ -628,9 +677,11 @@ class Session:
             "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
             "commands": {k: round(commands[k], 4) for k in
-                         ("turn", "thrust_signed", "escape", "climb")},
+                         ("turn", "thrust_signed", "escape", "climb",
+                          "proboscis_extend")},
             "commands_raw": {k: round(commands_raw[k], 4) for k in
-                             ("turn", "thrust_signed", "escape", "climb")},
+                             ("turn", "thrust_signed", "escape", "climb",
+                              "proboscis_extend")},
             "decoder_filter": filter_info(),
             "brain_state": {
                 "persistent": True,
@@ -649,7 +700,9 @@ class Session:
                 "obstacles": [{"id": o.id, "pos": o.pos, "radius": o.radius,
                                "height": o.height, "kind": o.kind}
                               for o in w.obstacles],
-                "foods": [{"id": f.id, "pos": f.pos} for f in w.foods],
+                "foods": [{"id": f.id, "pos": f.pos,
+                           "kind": getattr(f, "kind", "sugar")}
+                          for f in w.foods],
                 "threat": w.threat if w.time < w.threat_until else None,
                 "light_on": w.light_on,
                 "counts": w.object_counts(),

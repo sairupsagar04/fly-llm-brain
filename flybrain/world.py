@@ -35,6 +35,40 @@ PLACED_OBSTACLE_DIMS = {
     "branch": (0.6, 1.15), "flower": (0.35, 0.95), "tree": (0.38, 6.2),
 }
 WORLD_RADIUS = 30.0
+# Odor pooling cap (fix B, live test 2026-12-30): per-antenna odor
+# used to be clamp(sum of per-food terms), so the 2 default foods
+# plus a few placed ones pinned L=R=1.00 and the bilateral gradient
+# the decoder steers on vanished. Sources now pool soft-max style,
+# cap * (1 - prod(1 - a_i/cap)): a single food reads exactly as
+# before (decoder calibration untouched), many foods asymptote to
+# ODOR_CAP < 1, and L/R stay distinct because each antenna pools its
+# own terms. Each term is first soft-capped (a/(1+a*(1/cap-1))) so
+# even one very close source cannot pin an antenna at the cap.
+# Modelled sensing, not a measured plume.
+ODOR_CAP = 0.85
+# Compound-eye sector sensing (fix B): the 7 display rays are sparse
+# (0.38-0.55 rad apart), so a narrow post -- or a low flower whose
+# top the descending ray only reaches inside its radius -- fell
+# between rays and was not sensed at all (vision-left obstacle
+# invisible in the live test). Channels therefore also take an
+# analytic sector term per obstacle out to this half-angle (~92
+# degrees, compound-eye-like), weighted into L/C/R by bearing; the
+# 7 rays stay as the display/sightline readout. Sign convention:
+# bearing diff < 0 is the fly's left (heading 0 faces -z, left is
+# -x), diff > 0 is right -- asserted symmetric in tests.
+VISION_HALF_ANGLE = 1.6
+# Gustatory taste (fix B): contact chemoreception proxy, modelled.
+# Sweet/bitter rise only near a source of that kind (tarsal/proboscis
+# taste is contact-range in the animal; 2 m here is a stated
+# modelling choice so an approaching fly tastes before it lands).
+# The old gustatory channel derived from odor > 0.75, which a single
+# food at cruise height never reaches (max ~0.62), so it never
+# fired. Feeding is the proboscis-extension drive near sugar,
+# suppressed by bitter; both are labelled modelled in the payload
+# components (the extract has no gustatory/proboscis neurons).
+TASTE_RANGE = 2.0
+FEEDING_RANGE = 0.9
+FOOD_KINDS = ("sugar", "bitter")
 # Collision response (Phase 1): positional push-out is spread over this
 # many ticks instead of teleporting in one tick, plus a decaying outward
 # velocity impulse. Deep penetration (centre well inside the obstacle)
@@ -65,7 +99,7 @@ class Obstacle:
 
 @dataclass
 class Food:
-    id: int; pos: list
+    id: int; pos: list; kind: str = "sugar"  # "sugar" | "bitter"
 
 
 def default_world():
@@ -103,6 +137,7 @@ class World:
     time: float = 0.0
     tick: int = 0
     landed: bool = False
+    landed_kind: str = ""  # food kind landed on ("sugar" -> FEEDING)
     takeoff_at: float = 0.0
     state: str = "CRUISING"
     next_id: int = 1000
@@ -143,22 +178,74 @@ class World:
 
 
 def _odor_at(point, foods):
-    c = 0.0
+    """Pooled odor at one antenna; see ODOR_CAP. Both sugar and
+    bitter sources emit a plume (the fly approaches, then tastes);
+    valence is decided by the gustatory channels, not the plume."""
+    survive = 1.0
     for f in foods:
         dx, dy, dz = point[0] - f.pos[0], point[1] - f.pos[1], point[2] - f.pos[2]
         along = dx * WIND[0] + dz * WIND[2]
         stretch = 0.45 if along > 0 else 1.25
         d2 = (dx * dx + dz * dz) * stretch + dy * dy * 2.2
-        c += 1.0 / (1.0 + d2 / 6.5)
-    return _clamp(c)
+        a = 1.0 / (1.0 + d2 / 6.5)
+        a = a / (1.0 + a * (1.0 / ODOR_CAP - 1.0))  # soft-cap < cap
+        survive *= max(0.0, 1.0 - a / ODOR_CAP)
+    return ODOR_CAP * (1.0 - survive)
+
+
+def _taste(world: World):
+    """(taste_sweet, taste_bitter, bitter_side, feeding), modelled.
+
+    Nearest source of each kind sets its taste level by distance;
+    bitter_side is that source's bearing (-1 left .. +1 right, same
+    convention as threat_side) so the decoder can turn away.
+    Feeding (proboscis drive) needs sugar within FEEDING_RANGE and
+    is suppressed by bitter; landed on sugar it saturates.
+    """
+    sweet = bitter = 0.0
+    bitter_side = 0.0
+    d_sugar = math.inf
+    for f in world.foods:
+        d = math.dist(world.pos, f.pos)
+        level = _clamp(1.0 - d / TASTE_RANGE)
+        if getattr(f, "kind", "sugar") == "bitter":
+            if level > bitter:
+                bitter = level
+                bearing = math.atan2(f.pos[0] - world.pos[0],
+                                     -(f.pos[2] - world.pos[2]))
+                diff = (bearing - world.heading + math.pi) \
+                    % (2 * math.pi) - math.pi
+                bitter_side = _clamp(diff / 1.2, -1.0, 1.0)
+        else:
+            sweet = max(sweet, level)
+            d_sugar = min(d_sugar, d)
+    feeding = _clamp(1.0 - d_sugar / FEEDING_RANGE) * (1.0 - bitter) \
+        if math.isfinite(d_sugar) else 0.0
+    if world.landed and world.landed_kind == "sugar":
+        feeding = max(feeding, 0.9 * (1.0 - bitter))
+    return sweet, bitter, bitter_side, feeding
+
+
+def _vertical_factor(pos_y, top):
+    """Collision relevance by clearance over an obstacle's top.
+
+    Full weight when the top is within 0.35 m of flight height,
+    fading to 0.1 when it is ~1.15 m below: the descending eye
+    sees a low branch on the ground, but it is not an avoidance
+    obstacle at cruise altitude (without this, the default meadow
+    branch read prox 0.58 and the fly spawned in AVOIDING, and a
+    low flower 3.3 m left outweighed a looming threat on the right).
+    """
+    return _clamp(1.0 - max(0.0, (pos_y - 0.35) - top) / 0.8,
+                  0.1, 1.0)
 
 
 def sense(world: World) -> dict:
     pos, heading = world.pos, world.heading
-    rays = []
+    rays, ray_prox = [], []
     for off in RAY_OFFSETS:
         dx, dz = math.sin(heading + off), -math.cos(heading + off)
-        best = math.inf
+        best, best_prox = math.inf, 0.0
         for o in world.obstacles:
             ox, oz = o.pos[0] - pos[0], o.pos[2] - pos[2]
             tca = ox * dx + oz * dz
@@ -171,12 +258,25 @@ def sense(world: World) -> dict:
             t = tca - math.sqrt(r * r - d2)
             if t < 0 or t > RAY_RANGE:
                 continue
-            # Vertical extent at the hit point: downward-fanning
-            # compound-eye ray (RAY_DOWN_SLOPE) vs obstacle top.
-            if pos[1] - t * RAY_DOWN_SLOPE > o.pos[1] + o.height + 0.1:
-                continue
+            # Vertical extent: the downward-fanning ray may enter
+            # the cylinder above a low obstacle's top and only
+            # descend to it inside the radius (low flower at close
+            # range was missed by the entry-height check). The hit
+            # is where the ray reaches the top, if that is still
+            # inside the cylinder span.
+            top = o.pos[1] + o.height + 0.1
+            if pos[1] - t * RAY_DOWN_SLOPE > top:
+                t_top = (pos[1] - top) / RAY_DOWN_SLOPE
+                if t_top > tca + math.sqrt(r * r - d2) \
+                        or t_top > RAY_RANGE:
+                    continue
+                t = t_top
             best = min(best, t)
+            best_prox = max(best_prox, _clamp(1 - t / RAY_RANGE)
+                            * _vertical_factor(pos[1],
+                                               o.pos[1] + o.height))
         rays.append(best)
+        ray_prox.append(best_prox)
     prox = lambda d: _clamp(1 - d / RAY_RANGE) if math.isfinite(d) else 0.0
     rx, rz = math.cos(heading), math.sin(heading)
     odor_left = _odor_at([pos[0] - rx * 0.22, pos[1], pos[2] - rz * 0.22], world.foods)
@@ -191,11 +291,43 @@ def sense(world: World) -> dict:
         diff = (bearing - heading + math.pi) % (2 * math.pi) - math.pi
         threat_side = _clamp(diff / 1.2, -1.0, 1.0)
     ground = _clamp(1 - (pos[1] - terrain_height(pos[0], pos[2])) / 2.2)
-    vision_left = max(prox(rays[0]), prox(rays[1]), prox(rays[2]) * 0.8,
+    vision_left = max(ray_prox[0], ray_prox[1], ray_prox[2] * 0.8,
                       looming * _clamp(-threat_side + 0.35))
-    vision_center = max(prox(rays[2]), prox(rays[3]), prox(rays[4]))
-    vision_right = max(prox(rays[6]), prox(rays[5]), prox(rays[4]) * 0.8,
+    vision_center = max(ray_prox[2], ray_prox[3], ray_prox[4])
+    vision_right = max(ray_prox[6], ray_prox[5], ray_prox[4] * 0.8,
                        looming * _clamp(threat_side + 0.35))
+    # Sector term (see VISION_HALF_ANGLE): every obstacle inside the
+    # compound-eye half-angle contributes distance proximity weighted
+    # into L/C/R by bearing, so nothing falls between the 7 rays.
+    # Vertical reach uses the same descending-ray geometry: a low
+    # obstacle counts from where the ray reaches its top.
+    for o in world.obstacles:
+        ox, oz = o.pos[0] - pos[0], o.pos[2] - pos[2]
+        dist_xz = math.hypot(ox, oz)
+        bearing = math.atan2(ox, -oz)
+        diff = (bearing - heading + math.pi) % (2 * math.pi) - math.pi
+        alpha = math.atan2(o.radius + 0.15, max(dist_xz, 0.05))
+        if abs(diff) > VISION_HALF_ANGLE + alpha:
+            continue
+        edge = max(0.0, dist_xz - (o.radius + 0.15))
+        top = o.pos[1] + o.height + 0.1
+        if pos[1] > top:
+            t_top = (pos[1] - top) / RAY_DOWN_SLOPE
+            if t_top > dist_xz + o.radius + 0.15:
+                continue  # ray passes over it entirely
+            edge = max(edge, t_top)
+        if edge > RAY_RANGE:
+            continue
+        p = prox(edge) * _vertical_factor(pos[1], o.pos[1] + o.height)
+        # Peripheral falloff past the outermost display ray.
+        p *= _clamp(1.0 - (abs(diff) - 1.15) / 0.6, 0.25, 1.0)
+        w_left = _clamp((-diff - 0.05) / 0.55)
+        w_right = _clamp((diff - 0.05) / 0.55)
+        w_center = _clamp(1.0 - abs(diff) / 0.6)
+        vision_left = max(vision_left, p * w_left)
+        vision_right = max(vision_right, p * w_right)
+        vision_center = max(vision_center, p * w_center)
+    taste_sweet, taste_bitter, bitter_side, feeding = _taste(world)
     return {
         "vision_left": vision_left,
         "threat_side": threat_side,
@@ -207,6 +339,9 @@ def sense(world: World) -> dict:
         "looming": looming,
         "odor_left": odor_left, "odor_right": odor_right,
         "odor": max(odor_left, odor_right),
+        # Gustatory channels (modelled contact taste; see _taste).
+        "taste_sweet": taste_sweet, "taste_bitter": taste_bitter,
+        "bitter_side": bitter_side, "feeding": feeding,
         "ground": ground,
         "light": 0.85 if world.light_on else 0.15,
         "ray_distances": [None if math.isinf(d) else round(d, 3) for d in rays],
@@ -217,8 +352,12 @@ def channels_from_sensory(s: dict) -> dict:
     """Sensory dict -> connectome channel injection.
 
     Tonic vision_center from light keeps flight drive alive in cruise
-    (a stated modelling choice, not a measurement); gustatory rises
-    only at very close odor range (contact chemoreception proxy).
+    (a stated modelling choice, not a measurement). Gustatory is the
+    sweet-taste level (contact chemoreception proxy); taste_bitter /
+    bitter_side / feeding ride along for the decoder's labelled
+    interface terms -- sensory_from_channels ignores them, so they
+    never masquerade as connectome input. The old gustatory derived
+    from odor > 0.75 never fired for a single food (fix B).
     """
     return {
         "vision_left": s["vision_left"],
@@ -227,7 +366,11 @@ def channels_from_sensory(s: dict) -> dict:
         "looming": s["looming"],
         "odor_left": s["odor_left"],
         "odor_right": s["odor_right"],
-        "gustatory": _clamp((s["odor"] - 0.75) * 4),
+        "gustatory": s.get("taste_sweet", 0.0),
+        "taste_sweet": s.get("taste_sweet", 0.0),
+        "taste_bitter": s.get("taste_bitter", 0.0),
+        "bitter_side": s.get("bitter_side", 0.0),
+        "feeding": s.get("feeding", 0.0),
         "mechanosensory": _clamp(s["looming"] * 0.5),
     }
 
@@ -244,9 +387,14 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
         world.impulse_vel = [0.0, 0.0]
         if world.time >= world.takeoff_at:
             world.landed = False
+            world.landed_kind = ""
             world.pos[1] += 0.35
             world.turn_rate = 1.0  # ease away, no instant flip
-        world.state = "LANDED"
+        # Landed on sugar is the feeding state (proboscis extended,
+        # sensory.feeding ~0.9); the frontend maps FEEDING to its
+        # LANDED pill. Modelled label, not a connectome readout.
+        world.state = "FEEDING" if world.landed_kind == "sugar" \
+            else "LANDED"
         return world.state
     turn = commands["turn"] * 1.9  # rad/s at full opponent difference
     # soft world bound (steering home is body physics, not a reflex rule
@@ -268,8 +416,12 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     ground_y = terrain_height(world.pos[0], world.pos[2])
     cruise_y = ground_y + 1.7
     vy = commands["climb"] * 1.2 + _clamp((cruise_y - world.pos[1]) * 0.8, -0.9, 0.9)
-    if sensory["odor"] > 0.55:  # descend toward food when odor is strong
-        vy = min(vy, -0.35)
+    bitter_dominant = sensory.get("taste_bitter", 0.0) > 0.4 and \
+        sensory.get("taste_bitter", 0.0) >= sensory.get("taste_sweet", 0.0)
+    if sensory["odor"] > 0.55 and not bitter_dominant:
+        vy = min(vy, -0.35)  # descend toward food when odor is strong
+    if bitter_dominant:
+        vy = max(vy, 0.5)  # tasted bitter: climb away, do not land
     clearance = world.pos[1] - ground_y
     if clearance < 0.85 and sensory["odor"] <= 0.55:
         vy = max(vy, _clamp((0.85 - clearance) * 2.4, 0.35, 1.25))
@@ -335,13 +487,20 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
         world.pending_correction_ticks -= 1
         if world.pending_correction_ticks == 0:
             world.pending_correction = [0.0, 0.0]
-    # landing on food
+    # Landing on sugar only: taste, not odor, gates it (odor > 0.6
+    # was unreachable for a single food at cruise height, so sugar
+    # never produced a feeding state -- fix B). Bitter never lands.
     for f in world.foods:
-        if math.dist(world.pos, f.pos) < 0.5 and sensory["odor"] > 0.6:
+        if getattr(f, "kind", "sugar") != "sugar":
+            continue
+        if math.dist(world.pos, f.pos) < 0.55 \
+                and sensory.get("taste_sweet", 0.0) > 0.35 \
+                and not bitter_dominant:
             world.landed = True
+            world.landed_kind = "sugar"
             world.takeoff_at = world.time + 3.0
             world.pos = [f.pos[0], f.pos[1] + 0.22, f.pos[2]]
-            world.state = "LANDED"
+            world.state = "FEEDING"
             return world.state
     att = 1 - math.exp(-6 * dt)
     world.pitch += (_clamp(-vy * 0.24 - (speed - 1.6) * 0.04, -0.42, 0.42) - world.pitch) * att
@@ -355,6 +514,8 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     # (the old 0.04 threshold matched the uncalibrated ~0.06 readout).
     if sensory["looming"] > 0.32 and commands["escape"] > 0.18:
         world.state = "EVADING"
+    elif bitter_dominant:
+        world.state = "AVOIDING"  # bitter rejection (modelled label)
     elif prox_max > 0.52:
         world.state = "AVOIDING"
     elif sensory["odor"] > 0.12:

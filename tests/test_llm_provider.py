@@ -123,7 +123,10 @@ class InferwayClientTests(unittest.TestCase):
         with patch("flybrain.llm_provider.urllib.request.urlopen",
                    fake_urlopen_factory(captured, [err, payload])), \
              patch("flybrain.llm_provider.time.sleep", lambda s: None):
-            self.assertEqual(InferwayClient(DUMMY).generate("x"), "ok")
+            # Internal blind retry is opt-in now (fix A): translators
+            # own the retry budget and retry with feedback instead.
+            self.assertEqual(
+                InferwayClient(DUMMY, retries=1).generate("x"), "ok")
         self.assertEqual(len(captured), 2)
 
 

@@ -79,18 +79,40 @@ def top_pathways(conn: Connectome, sim, top_k=10):
     Caveat (stated in output): strongest-edge tracing over-emphasises a few
     connections and ignores distributed weak pathways."""
     final = sim.final
-    # Heap-select top_k instead of building+sorting a dict per edge:
-    # on the 23k-edge FlyWire subcircuit the sort cost ~37 ms/tick and
-    # broke the 18 Hz server loop; this is ~2 ms.
-    import heapq
-    heap = []  # (abs_contribution, k, post)
-    for post in range(conn.n):
-        for k in range(conn.indptr[post], conn.indptr[post + 1]):
-            c = abs(conn.weights[k] * final[conn.indices[k]])
-            if len(heap) < top_k:
-                heapq.heappush(heap, (c, k, post))
-            elif top_k and c > heap[0][0]:
-                heapq.heapreplace(heap, (c, k, post))
+    # Vectorised top-k: the pure-Python edge scan was ~60 ms/tick
+    # locally (389 ms on Render) on the 327k-edge MaleCNS extract and
+    # starved the 18 Hz loop (pose-age spikes in live test). Numpy
+    # argpartition over w*a_pre is ~1 ms; heap fallback for stdlib.
+    heap = None
+    try:
+        import numpy as np
+        cache = getattr(conn, "_edge_arrays", None)
+        if cache is None:
+            post_arr = np.repeat(
+                np.arange(conn.n),
+                np.diff(np.asarray(conn.indptr, dtype=np.int64)))
+            cache = (np.asarray(conn.weights, dtype=float),
+                     np.asarray(conn.indices, dtype=np.int64), post_arr)
+            conn._edge_arrays = cache
+        weights, indices, post_arr = cache
+        contrib = weights * np.asarray(final, dtype=float)[indices]
+        k = min(top_k, len(contrib))
+        if k:
+            part = np.argpartition(-np.abs(contrib), k - 1)[:k]
+            heap = [(float(abs(contrib[i])), int(i), int(post_arr[i]))
+                    for i in part]
+        else:
+            heap = []
+    except ImportError:
+        import heapq
+        heap = []
+        for post in range(conn.n):
+            for k in range(conn.indptr[post], conn.indptr[post + 1]):
+                c = abs(conn.weights[k] * final[conn.indices[k]])
+                if len(heap) < top_k:
+                    heapq.heappush(heap, (c, k, post))
+                elif top_k and c > heap[0][0]:
+                    heapq.heapreplace(heap, (c, k, post))
     contribs = [{
         "pre": conn.neurons[conn.indices[k]].id,
         "post": conn.neurons[post].id,

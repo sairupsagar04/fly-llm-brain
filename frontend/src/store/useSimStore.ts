@@ -15,7 +15,7 @@ import { PoseBuffer, ServerClockMapper, quatFromPose, type PoseSampleMode, type 
 
 export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
 export type CameraMode = 'orbit' | 'chase' | 'pov'
-export type PlacementMode = 'none' | 'food' | 'obstacle' | 'threat'
+export type PlacementMode = 'none' | 'food' | 'bitter' | 'obstacle' | 'threat'
 export type LlmStatus = 'offline' | 'idle' | 'pending' | 'ok'
 export interface LlmInfo {
   status: LlmStatus
@@ -85,8 +85,14 @@ export interface TickPayload {
   }
 }
 /** kind separates user actions (never deduped — one click, one line)
- *  from state-transition chatter (deduped) and backend echoes. */
-export interface SimEvent { tick: number; text: string; kind?: 'user' | 'state' | 'backend' }
+ *  from state-transition chatter (deduped) and backend echoes.
+ *  seq = backend sequence when supplied; ord = local insertion order
+ *  (same-tick tiebreak); epoch = reset generation, so post-reset
+ *  t≈0 lines sort above the previous run instead of burying under it. */
+export interface SimEvent {
+  tick: number; text: string; kind?: 'user' | 'state' | 'backend'
+  seq?: number; ord?: number; epoch?: number
+}
 
 /** Visible event-log cap. User actions are never deduped away; they
  *  only age out past this many newer lines. */
@@ -151,22 +157,156 @@ export function nextStableState(s: StableState, next: FlightState): StableState 
     : { shown: s.shown, candidate: next, count }
 }
 
-/** Prepend one event, capped. Pure so logging rules are unit-testable. */
+let logOrd = 0
+let logEpoch = 0
+/** Newest backend tick seen (even on throttled publishes), so a user
+ *  action logs at the tick it actually happened, not the last
+ *  published HUD tick — a stale tick sorted the line out of order. */
+let latestBackendTick = 0
+
+/** Chronological order, newest first: reset epoch, then tick, then
+ *  backend seq, then local insertion order. Stable for exact ties. */
+export function sortEvents(events: SimEvent[]): SimEvent[] {
+  return [...events].sort((a, b) =>
+    (b.epoch ?? 0) - (a.epoch ?? 0) ||
+    b.tick - a.tick ||
+    (b.seq ?? -Infinity) - (a.seq ?? -Infinity) ||
+    (b.ord ?? 0) - (a.ord ?? 0))
+}
+
+/** Insert one event in chronological position, capped. A late
+ *  backend line with an older tick slots below newer lines instead
+ *  of jumping on top (prepend-only was the out-of-order log). */
 export function appendEvent(events: SimEvent[], ev: SimEvent): SimEvent[] {
-  return [ev, ...events].slice(0, MAX_EVENTS)
+  const stamped: SimEvent = {
+    ...ev, ord: ev.ord ?? ++logOrd, epoch: ev.epoch ?? logEpoch,
+  }
+  return sortEvents([stamped, ...events]).slice(0, MAX_EVENTS)
 }
 
 /** Merge backend payload events, dropping exact tick+text echoes of
  *  lines already shown (the backend confirming a placement the user
- *  already logged must not double-log it). */
+ *  already logged must not double-log it). Order comes from
+ *  sortEvents (tick/seq), never from arrival order. */
 export function mergeBackendEvents(events: SimEvent[], incoming: SimEvent[]): SimEvent[] {
   let out = events
-  // oldest first so the newest backend line ends up on top
-  for (const ev of [...incoming].reverse()) {
+  for (const ev of incoming) {
     if (out.some(e => e.tick === ev.tick && e.text === ev.text)) continue
     out = appendEvent(out, { ...ev, kind: 'backend' })
   }
   return out
+}
+
+/**
+ * Status pills derived truthfully from every signal, in priority
+ * order: the tick payload's llm.status is primary (a PENDING/OK/IDLE
+ * payload proves the LLM lane is up), last-known health is fallback
+ * for provider naming/availability. A failed health poll (null) or a
+ * mode switch must never degrade the pills to CONNECTOME-ONLY /
+ * LLM OFFLINE while ticks say otherwise — that was the spiking-mode
+ * pill bug (heavy ticks starved /health, null overwrote good health).
+ */
+export interface DerivedPills {
+  connCls: string; connLabel: string
+  llmCls: string; llmLabel: string; llmAvailable: boolean
+}
+export function derivePills(
+  connection: ConnectionState, llm: LlmInfo, health: BackendHealth | null,
+): DerivedPills {
+  const healthAvailable = !!(health?.llm?.available ?? health?.ollama.available)
+  const live = connection === 'connected' || connection === 'connectome-only'
+  // Health availability only counts while the backend link is live;
+  // stale health must not resurrect the LLM pill in mock fallback.
+  const llmAvailable = llm.status !== 'offline' || (live && healthAvailable)
+  const provider = health?.llm?.provider ?? health?.llm_provider ?? null
+  const providerLabel = provider === 'inferway' ? 'LLM INFERWAY FREE LANE'
+    : provider === 'ollama' ? 'LLM LOCAL OLLAMA'
+    : provider ? `LLM ${provider.toUpperCase()}`
+    : llmAvailable ? 'LLM' : 'LLM OFFLINE'
+  // Payload says offline but health positively reports the lane up:
+  // that is an idle lane awaiting an event, not an offline one.
+  const statusLabel = llm.status === 'offline' && llmAvailable
+    ? 'IDLE' : llm.status.toUpperCase()
+  const conn = !live
+    ? connection === 'connecting'
+      ? { connCls: 'is-reconnecting', connLabel: 'RECONNECTING' }
+      : { connCls: 'is-mock', connLabel: 'MOCK / BROWSER MLP' }
+    : llmAvailable
+      ? { connCls: 'is-live', connLabel: 'LIVE CONNECTOME' }
+      : { connCls: 'is-connectome', connLabel: 'CONNECTOME-ONLY' }
+  return {
+    ...conn, llmAvailable,
+    llmCls: llm.status === 'ok' ? 'is-live'
+      : llmAvailable ? 'is-connectome' : '',
+    llmLabel: `${providerLabel} · ${statusLabel}`,
+  }
+}
+
+/**
+ * Optimistic world reconciliation. A mutation (place/remove/clear/
+ * drop/threat) updates lists+counts immediately; world echoes that
+ * were already in flight still carry pre-mutation counts and used to
+ * clobber the optimistic UI for a beat (the −Obs/Clear count lag /
+ * resurrection). While a mutation is pending, a mismatching echo is
+ * treated as stale and suppressed; the first echo matching the
+ * expected counts/threat reconciles and clears the window. If no
+ * matching echo arrives within PENDING_WORLD_MS the backend is
+ * taken as truth again (mutation rejected server-side).
+ */
+export const PENDING_WORLD_MS = 3000
+export interface PendingWorld {
+  counts: WorldCounts; threatActive: boolean; expiresAtMs: number
+}
+let pendingWorld: PendingWorld | null = null
+function markPendingWorld(counts: WorldCounts, threatActive: boolean): void {
+  pendingWorld = {
+    counts: { ...counts }, threatActive,
+    expiresAtMs: performance.now() + PENDING_WORLD_MS,
+  }
+}
+/** 'accept' = apply backend world; 'stale' = suppress this echo. */
+export function reconcileWorldEcho(
+  counts: WorldCounts, threatActive: boolean, nowMs: number,
+): 'accept' | 'stale' {
+  if (!pendingWorld) return 'accept'
+  if (nowMs >= pendingWorld.expiresAtMs) { pendingWorld = null; return 'accept' }
+  const matches = counts.foods === pendingWorld.counts.foods &&
+    counts.obstacles === pendingWorld.counts.obstacles &&
+    threatActive === pendingWorld.threatActive
+  if (matches) { pendingWorld = null; return 'accept' }
+  return 'stale'
+}
+
+/**
+ * Reset guard: ticks already in flight when Reset is clicked carry
+ * pre-reset tick/seq and must not resurrect the old run after the
+ * immediate UI reset. The WebSocket is ordered, so the first
+ * non-stale (post-reset) payload clears the guard; a time expiry
+ * covers a backend that never echoes.
+ */
+export const RESET_GUARD_MS = 2500
+let resetGuard: { preTick: number; preSeq: number | null; expiresAtMs: number } | null = null
+export function isStalePreResetPayload(
+  p: { tick: number; seq?: number }, nowMs: number = performance.now(),
+): boolean {
+  if (!resetGuard) return false
+  if (nowMs >= resetGuard.expiresAtMs) { resetGuard = null; return false }
+  // In-flight stale ticks carry seq just past the last seen one
+  // (preSeq+1…), not ≤preSeq. Post-reset ticks are identified by
+  // their restarted tick, whichever way seq behaves (reset to ~0
+  // or monotonic), so tick proximity is the primary signal and
+  // seq only bounds the in-flight window.
+  const seqStale = p.seq === undefined || resetGuard.preSeq === null ||
+    p.seq <= resetGuard.preSeq + 36
+  return seqStale && p.tick >= resetGuard.preTick - 2
+}
+/** Gate for every backend payload (App pose path + store telemetry).
+ *  Returns false for a stale pre-reset tick; the first accepted
+ *  post-reset payload disarms the guard. */
+export function acceptBackendPayload(p: { tick: number; seq?: number }): boolean {
+  if (isStalePreResetPayload(p)) return false
+  resetGuard = null
+  return true
 }
 
 /** 60fps mutable simulation — outside React/Zustand. Zustand publishes at 10 Hz. */
@@ -333,39 +473,81 @@ export const useSimStore = create<SimStore>((set, get) => ({
   threatPos: null,
   counts: { foods: initialFoods.length, obstacles: initialObstacles.length },
   training: { ...trainingRef },
-  logEvent: (text) => set(s => ({
-    events: appendEvent(s.events, { tick: s.tick, text: `t=${s.tick} | ${text}`, kind: 'user' }),
-  })),
+  logEvent: (text) => set(s => {
+    // Stamp at the newest tick actually seen, not the last published
+    // HUD tick (10 Hz cap) — a lagging stamp sorted user lines below
+    // backend lines that happened before the click. Only when the
+    // backend is live and plausibly the same run (HUD lag is a tick
+    // or two; a far-ahead latest tick belongs to a previous run).
+    const backendLive = s.connection === 'connected' ||
+      s.connection === 'connectome-only'
+    const tick = backendLive && latestBackendTick - s.tick <= 180
+      ? Math.max(s.tick, latestBackendTick) : s.tick
+    return {
+      events: appendEvent(s.events, { tick, text: `t=${tick} | ${text}`, kind: 'user' }),
+    }
+  }),
   setTelemetry: (p, origin = 'backend') => {
+    if (origin === 'backend') {
+      if (!acceptBackendPayload(p)) return // stale pre-reset tick
+      if (!isBrowserOwnedMode(get().controlMode)) {
+        // Tick regression = backend restart / mode re-init: re-anchor
+        // instead of stamping user lines at a previous run's tick.
+        latestBackendTick = p.tick < latestBackendTick - 25
+          ? p.tick : Math.max(latestBackendTick, p.tick)
+      }
+    }
     // 18 Hz backend → 10 Hz store publish. Urgent = urgent state,
     // LLM status/request change, or backend events. Skipped ticks
     // still drove the pose buffer in App; only HUD publish is capped.
     const cur = get()
     const urgent =
+      // Local-engine payloads already arrive at 10 Hz (MockEngine)
+      // and are the steering truth in browser-owned modes: a backend
+      // meta publish must not throttle the local tick behind it.
+      (origin === 'local' && isBrowserOwnedMode(cur.controlMode)) ||
       p.state === 'EVADING' || p.state === 'LANDED' ||
       p.llm.status !== cur.llm.status ||
       p.llm.request_id !== cur.llm.request_id ||
+      // Pill truth: a non-offline payload while the connection pill
+      // sits degraded must publish now, not at the next 10 Hz slot.
+      (origin === 'backend' && cur.connection === 'connectome-only' &&
+        p.llm.status !== 'offline') ||
       !!(p.events && p.events.length)
     const nowMs = performance.now()
     if (!shouldPublishTelemetry(lastTelemetryPublishMs, nowMs, urgent)) return
     lastTelemetryPublishMs = nowMs
     set(s => {
+    // Pill truth from the payload itself: a backend tick reporting a
+    // non-offline LLM proves the lane is up, whatever a starved
+    // health poll last said. Upgrade immediately; never downgrade
+    // on payload alone (health positively reporting unavailable +
+    // payload offline is the only downgrade path, in setHealth).
+    const connection: ConnectionState =
+      origin === 'backend' && s.connection === 'connectome-only' &&
+      p.llm.status !== 'offline' ? 'connected' : s.connection
     const meta = {
       backendMode: origin === 'backend' ? (p.mode ?? s.backendMode) : s.backendMode,
       decoder: p.decoder ?? s.decoder,
       decoderCalibration: p.decoderCalibration ?? s.decoderCalibration,
       commandComponents: p.commandComponents ?? s.commandComponents,
+      connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
-    // update meta only (mode label, decoder constants) — never the
-    // local tick/state/sensors/motors/world, or reflex/MLP flatline
-    // under a backend that is not driving them.
-    if (origin === 'backend' && isBrowserOwnedMode(s.controlMode)) return meta
+    // update meta only (mode label, decoder constants, LLM truth) —
+    // never the local tick/state/sensors/motors/world, or reflex/MLP
+    // flatline under a backend that is not driving them. LLM info is
+    // backend-owned even here, or the pill freezes at whatever the
+    // local engine last fabricated ('offline').
+    if (origin === 'backend' && isBrowserOwnedMode(s.controlMode)) {
+      return { ...meta, llm: p.llm }
+    }
     // Dedupe state chatter only: flapping AVOIDING↔FORAGING used to
     // spam the log. User-action lines never count toward the dedupe
     // window, so a placement click cannot eat a state event (or the
     // reverse). Escapes/landings always log.
-    const lastStateTick = s.events.find(e => e.kind === 'state')?.tick ?? -999
+    const lastStateTick = s.events.find(
+      e => e.kind === 'state' && (e.epoch ?? 0) === logEpoch)?.tick ?? -999
     const urgentState = p.state === 'EVADING' || p.state === 'LANDED'
     const changed = p.state !== s.state && (urgentState || p.tick - lastStateTick >= 25)
     let events = changed
@@ -394,14 +576,30 @@ export const useSimStore = create<SimStore>((set, get) => ({
           foods: p.world.foods.length, obstacles: p.world.obstacles.length,
         })
       : s.counts
+    // Stale in-flight echo vs optimistic mutation: suppress the
+    // world slice (lists/counts/threat) until an echo matches the
+    // expected post-mutation counts, or the window expires.
+    const worldStale = !!p.world && origin === 'backend' &&
+      reconcileWorldEcho(counts, !!p.world.threat, nowMs) === 'stale'
+    // LLM truth ownership: backend payloads own it; local-engine
+    // payloads only own it when no backend link is live (their
+    // hardcoded 'offline' must not flap the pill in browser-owned
+    // modes while the backend LLM is pending/ok).
+    const backendLive = s.connection === 'connected' ||
+      s.connection === 'connectome-only'
     return {
       tick: p.tick, seq: p.seq ?? s.seq, state: p.state,
       stableState: nextStableState(s.stableState, p.state),
       sensory: p.sensory, motor: p.motor,
-      llm: p.llm, events, ...meta,
+      llm: origin === 'local' && backendLive ? s.llm : p.llm,
+      events, ...meta,
       training: p.training ? { ...p.training, history: [...p.training.history] } : s.training,
       pathways: p.pathways ? dedupePathways(p.pathways) : s.pathways,
-      ...(p.world ? {
+      ...(p.world ? (worldStale ? {
+        // Keep optimistic lists/counts/threat; light is not part of
+        // the mutation, so its echo is still truthful.
+        lightOn: p.world.light_on,
+      } : {
         obstacles: sameObstacles(s.obstacles, p.world.obstacles)
           ? s.obstacles : p.world.obstacles,
         foods: sameFoods(s.foods, p.world.foods) ? s.foods : p.world.foods,
@@ -410,11 +608,21 @@ export const useSimStore = create<SimStore>((set, get) => ({
         threatPos: p.world.threat,
         counts: counts.foods === s.counts.foods &&
           counts.obstacles === s.counts.obstacles ? s.counts : counts,
-      } : {}),
+      }) : {}),
     }
     })
   },
-  setConnection: (connection) => set({ connection }),
+  setConnection: (connection) => set(s => {
+    // Last line of pill defence: a health-derived 'connectome-only'
+    // must not override positive LLM evidence already in hand
+    // (payload status or last-known health availability).
+    if (connection === 'connectome-only' &&
+        (s.llm.status !== 'offline' ||
+         s.health?.llm?.available || s.health?.ollama.available)) {
+      return { connection: 'connected' as ConnectionState }
+    }
+    return { connection }
+  }),
   setSource: (source) => {
     if (source === get().source) return
     set({ source })
@@ -429,16 +637,35 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // one, stale pre-switch ticks must not glide the fly backwards.
     poseBuffer.clear()
     placementGhostRef.point = null
+    // A mode switch says nothing about LLM availability: llm and
+    // connection carry over untouched, and the next tick publishes
+    // immediately so mode/tick/pills re-sync without a 10 Hz wait.
+    lastTelemetryPublishMs = 0
     set({ controlMode, placement: 'none' })
     get().logEvent(
       `mode ${prev} → ${controlMode}` +
       (isBrowserOwnedMode(controlMode) ? ' (browser-owned, local engine steering)' : ''))
   },
-  setHealth: (health) => set(s => ({
-    health,
-    backendMode: health?.mode ?? s.backendMode,
-    decoder: health?.decoder ?? s.decoder,
-  })),
+  setHealth: (health) => set(s => {
+    // A failed/timed-out poll is absence of evidence, not evidence
+    // of absence: keep last-known health verbatim. Null overwriting
+    // good health was what flipped pills to LLM OFFLINE in spiking
+    // mode, where heavy ticks starve /health past its timeout.
+    if (!health) return s.health ? {} : { health: null }
+    const available = !!(health.llm?.available ?? health.ollama.available)
+    // Downgrade only on positive evidence from both signals:
+    // health says unavailable AND the tick payload says offline.
+    const connection: ConnectionState =
+      s.connection === 'connectome-only' && available ? 'connected'
+      : s.connection === 'connected' && !available &&
+        s.llm.status === 'offline' ? 'connectome-only'
+      : s.connection
+    return {
+      health, connection,
+      backendMode: health.mode ?? s.backendMode,
+      decoder: health.decoder ?? s.decoder,
+    }
+  }),
   setPlacement: (placement) => {
     if (placement === 'none') placementGhostRef.point = null
     set({ placement })
@@ -464,18 +691,20 @@ export const useSimStore = create<SimStore>((set, get) => ({
       get().logEvent(`placement failed (${mode}): no terrain point`)
       return
     }
-    const landing = placementLanding(mode, ground)
-    if (mode === 'food') {
+    const landing = placementLanding(mode === 'bitter' ? 'food' : mode, ground)
+    if (mode === 'food' || mode === 'bitter') {
+      const kind: 'sugar' | 'bitter' = mode === 'bitter' ? 'bitter' : 'sugar'
       const evicting = get().foods.length >= MAX_FOODS
       // Backend gets the ground point (it applies its own food lift);
       // local landing is lifted for rendering/odor.
-      sendMut({ type: 'place_food', pos: ground })
+      sendMut({ type: 'place_food', pos: ground, kind })
       set(s => {
-        const foods = [...s.foods.slice(-(MAX_FOODS - 1)), { id: nextId++, pos: landing }]
+        const foods = [...s.foods.slice(-(MAX_FOODS - 1)), { id: nextId++, pos: landing, kind }]
         return { foods, placement: 'none' as PlacementMode,
                  counts: { ...s.counts, foods: foods.length } }
       })
-      get().logEvent(`placed food @ ${formatXZ(ground)}` +
+      markPendingWorld(get().counts, get().threatActive)
+      get().logEvent(`placed ${kind === 'bitter' ? 'bitter' : 'food'} @ ${formatXZ(ground)}` +
         (evicting ? ` (oldest food removed, cap ${MAX_FOODS})` : ''))
     } else if (mode === 'obstacle') {
       if (get().obstacles.length >= MAX_OBSTACLES) {
@@ -492,6 +721,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
         return { obstacles, placement: 'none' as PlacementMode,
                  counts: { ...s.counts, obstacles: obstacles.length } }
       })
+      markPendingWorld(get().counts, get().threatActive)
       get().logEvent(`placed obstacle (${PLACED_OBSTACLE.kind}) @ ${formatXZ(ground)}`)
     } else {
       set({ placement: 'none' })
@@ -507,6 +737,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       foods: [], obstacles: [], threatActive: false, threatPos: null,
       placement: 'none', counts: { foods: 0, obstacles: 0 },
     })
+    markPendingWorld({ foods: 0, obstacles: 0 }, false)
     get().logEvent(
       `cleared objects (${foods.length} foods, ${obstacles.length} obstacles` +
       `${threatActive ? ', threat' : ''})`)
@@ -528,6 +759,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       const obstacles = [...s.obstacles, { id: nextId++, kind, pos, radius, height }]
       return { obstacles, counts: { ...s.counts, obstacles: obstacles.length } }
     })
+    markPendingWorld(get().counts, get().threatActive)
     get().logEvent(`added obstacle (${kind}) @ ${formatXZ(pos)}`)
   },
   removeObstacle: () => {
@@ -541,6 +773,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       const obstacles = s.obstacles.slice(0, -1)
       return { obstacles, counts: { ...s.counts, obstacles: obstacles.length } }
     })
+    markPendingWorld(get().counts, get().threatActive)
     get().logEvent(`removed obstacle (${last.kind}) @ ${formatXZ(last.pos)}`)
   },
   triggerThreat: (at, viaPlacement = false) => {
@@ -561,6 +794,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // Optimistic threatPos so the mesh is visible immediately in live
     // mode too; the backend payload then owns the position.
     set({ threatActive: true, threatPos: [...target] as Vec3 })
+    markPendingWorld(get().counts, true)
     get().logEvent(
       `${viaPlacement ? 'placed threat' : 'looming threat spawned'} @ ${formatXZ(target)}`)
   },
@@ -574,6 +808,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       const foods = [...s.foods.slice(-(MAX_FOODS - 1)), { id: nextId++, pos }]
       return { foods, counts: { ...s.counts, foods: foods.length } }
     })
+    markPendingWorld(get().counts, get().threatActive)
     get().logEvent(`dropped food @ ${formatXZ(pos)}` +
       (evicting ? ` (oldest food removed, cap ${MAX_FOODS})` : ''))
   },
@@ -584,16 +819,60 @@ export const useSimStore = create<SimStore>((set, get) => ({
     get().logEvent(paused ? 'paused' : 'resumed')
   },
   resetFly: () => {
+    const pre = get()
     sendMut({ type: 'reset' })
     poseBuffer.clear()
+    // Keep the pre-reset seq as the buffer's high-water mark so a
+    // stale in-flight pose is discarded, while a post-reset seq
+    // regression still snaps (buffer's restart rule).
+    if (pre.seq !== null) poseBuffer.lastSeq = pre.seq
     serverClock.reset()
     simRef.sim = createSim(11 + Math.floor(Math.random() * 1000))
     simRef.threatUntil = 0
     simRef.episodeTime = 0
-    const { counts } = get()
-    set({ threatActive: false, threatPos: null, llm: { ...initialLlm, status: get().llm.status === 'offline' ? 'offline' : 'idle' } })
+    placementGhostRef.point = null
+    pendingWorld = null
+    // Arm the stale-tick guard only when a backend is driving;
+    // in mock/browser-owned mode the local reset is already truth.
+    const backendDriving =
+      (pre.connection === 'connected' || pre.connection === 'connectome-only') &&
+      !isBrowserOwnedMode(pre.controlMode)
+    resetGuard = backendDriving
+      ? { preTick: Math.max(pre.tick, latestBackendTick), preSeq: pre.seq,
+          expiresAtMs: performance.now() + RESET_GUARD_MS }
+      : null
+    logEpoch += 1
+    latestBackendTick = 0
+    lastTelemetryPublishMs = 0 // first post-reset tick publishes at once
+    // Immediate UI truth in the same click — tick/seq/state/sensors
+    // must not sit at pre-reset values until the backend echo (the
+    // delayed-feedback + seq-not-reset defect). Objects are kept,
+    // so counts/lists carry over; LLM availability is unchanged by
+    // a fly reset, only any in-flight request is abandoned to idle.
+    const st = simRef.sim
+    visualPoseRef.pos = [...st.pos] as Vec3
+    visualPoseRef.vel = [...st.vel] as Vec3
+    visualPoseRef.heading = st.heading
+    visualPoseRef.pitch = st.pitch
+    visualPoseRef.roll = st.roll
+    visualPoseRef.quat = quatFromPose(st.heading, st.pitch, st.roll)
+    visualPoseRef.wingSpeed = st.wing_speed
+    visualPoseRef.landed = false
+    visualPoseRef.mode = 'hold'
+    visualPoseRef.bufferDepth = 0
+    visualPoseRef.tickAgeMs = 0
+    visualPoseRef.seq = null
+    visualPoseRef.snapCounter += 1
+    set({
+      tick: 0, seq: null, state: 'CRUISING',
+      stableState: { shown: 'CRUISING', candidate: 'CRUISING', count: 0 },
+      sensory: st.sensory, motor: st.motor,
+      threatActive: false, threatPos: null, placement: 'none',
+      llm: { ...initialLlm,
+        status: pre.llm.status === 'offline' ? 'offline' : 'idle' },
+    })
     get().logEvent(
-      `reset fly (objects kept: ${counts.foods} foods, ${counts.obstacles} obstacles)`)
+      `reset fly (objects kept: ${pre.counts.foods} foods, ${pre.counts.obstacles} obstacles)`)
   },
   setCamera: (cameraMode) => {
     if (cameraMode === get().cameraMode) return

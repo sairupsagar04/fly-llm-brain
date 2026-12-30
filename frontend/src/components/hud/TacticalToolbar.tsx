@@ -39,6 +39,7 @@ export default function TacticalToolbar() {
       <div className="strip-group">
         <span className="strip-label">PLACE</span>
         {placeBtn('food', 'Food')}
+        {placeBtn('bitter', 'Bitter')}
         {placeBtn('obstacle', 'Obstacle')}
         {placeBtn('threat', 'Threat')}
         <span className="strip-counts" aria-label={`${counts.foods} foods, ${counts.obstacles} obstacles`}>

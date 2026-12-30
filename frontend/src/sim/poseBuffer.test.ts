@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
-  INTERP_DELAY_MS, MAX_EXTRAP_MS, PoseBuffer, ServerClockMapper,
+  EXTRAP_TAU_MS, INTERP_DELAY_MS, MAX_EXTRAP_MS, MAX_INTERP_DELAY_MS,
+  PoseBuffer, ServerClockMapper,
   lerpAngle, quatFromPose, slerpQuat, wrapAngle, type PoseSample,
 } from './poseBuffer'
 import { flapHz, wingBlurAmount } from './wingBlur'
@@ -77,14 +78,20 @@ describe('stall extrapolation clamp', () => {
     const b = new PoseBuffer()
     b.push(sample(1000, 0))
     b.push(sample(1055, 0.055))
-    // target = newest + 100ms: inside the extrapolation window
+    // target = newest + 100ms: inside the extrapolation window.
+    // Damped: travel = tau*(1-e^(-t/tau)), strictly less than the
+    // old linear vel*t overshoot that snapped back on resume.
+    const damped = (ms: number) =>
+      (EXTRAP_TAU_MS * (1 - Math.exp(-ms / EXTRAP_TAU_MS))) / 1000
     const ext = b.sampleAt(1055 + INTERP_DELAY_MS + 100)!
     expect(ext.mode).toBe('extrap')
-    expect(ext.pos[0]).toBeCloseTo(0.055 + 0.1, 6)
+    expect(ext.pos[0]).toBeCloseTo(0.055 + damped(100), 6)
+    expect(ext.pos[0]).toBeLessThan(0.055 + 0.1)
     // target far past newest: clamped at MAX_EXTRAP_MS, then hold
     const held = b.sampleAt(1055 + INTERP_DELAY_MS + 5000)!
     expect(held.mode).toBe('hold')
-    expect(held.pos[0]).toBeCloseTo(0.055 + MAX_EXTRAP_MS / 1000, 6)
+    expect(held.pos[0]).toBeCloseTo(0.055 + damped(MAX_EXTRAP_MS), 6)
+    expect(held.newestAgeMs).toBe(5000 + INTERP_DELAY_MS)
   })
 
   it('render head never exceeds newest + MAX_EXTRAP under clock skew', () => {
@@ -221,5 +228,39 @@ describe('wing blur', () => {
     expect(wingBlurAmount(1, true)).toBe(0)
     expect(wingBlurAmount(0, false)).toBeGreaterThan(0) // 8.75 Hz: mostly blur
     expect(wingBlurAmount(-0.5, false)).toBe(0) // 5.2 Hz: literal
+  })
+})
+
+describe('adaptive interpolation delay (bursty spiking ticks)', () => {
+  it('widens delay under 200ms tick gaps so target stays bracketed', () => {
+    const b = new PoseBuffer()
+    // spiking cadence: ticks every 200ms instead of 55ms
+    for (let i = 0; i < 12; i++) b.push(sample(1000 + i * 200, i * 0.2, { seq: i }))
+    expect(b.effectiveDelayMs).toBeGreaterThan(180)
+    expect(b.effectiveDelayMs).toBeLessThanOrEqual(MAX_INTERP_DELAY_MS)
+    // 150ms after the newest tick: with the old fixed 100ms delay
+    // the target would extrapolate; adaptive delay interpolates.
+    const pose = b.sampleAt(1000 + 11 * 200 + 150)!
+    expect(pose.mode).toBe('interp')
+    expect(pose.delayMs).toBe(b.effectiveDelayMs)
+    expect(pose.newestAgeMs).toBe(150)
+  })
+
+  it('keeps the 100ms delay at normal 18Hz cadence', () => {
+    const b = new PoseBuffer()
+    for (let i = 0; i < 24; i++) {
+      b.push(sample(1000 + i * (1000 / 18), i * 0.1, { seq: i }))
+    }
+    expect(b.effectiveDelayMs).toBe(INTERP_DELAY_MS)
+  })
+
+  it('large latency step slews the clock mapper faster than 5ms/tick', () => {
+    const m = new ServerClockMapper()
+    m.map(0, 1000) // anchor offset 1000
+    // observed offset jumps +300ms (latency step): one tick must
+    // recover a meaningful slice, not 5ms of a 300ms age spike
+    const mapped = m.map(10_000, 11_300)
+    expect(mapped - (10_000 + 1000)).toBeGreaterThan(5)
+    expect(mapped - (10_000 + 1000)).toBeLessThanOrEqual(25)
   })
 })

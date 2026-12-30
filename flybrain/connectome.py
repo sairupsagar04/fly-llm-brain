@@ -106,7 +106,14 @@ class Connectome:
     def n(self): return len(self.neurons)
     @property
     def edges(self): return len(self.indices)
-    def by_role(self, role): return [n for n in self.neurons if n.role == role]
+    def by_role(self, role):
+        cache = getattr(self, "_by_role_cache", None)
+        if cache is None:
+            cache = {}
+            for n in self.neurons:
+                cache.setdefault(n.role, []).append(n)
+            self._by_role_cache = cache
+        return cache.get(role, [])
     def outgoing(self):
         """Adjacency list pre_index -> [(post_index, weight), ...] (built on demand)."""
         out: list[list[tuple[int, float]]] = [[] for _ in self.neurons]
