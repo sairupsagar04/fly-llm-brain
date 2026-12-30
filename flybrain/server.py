@@ -75,6 +75,12 @@ TICK_HZ = 18
 # strings only -- validator_rejected:<numbers> / provider_error:<...>
 # / empty_output / no_llm_client; never keys, headers or prompt text.
 _LAST_LLM_FALLBACK: dict = {"reason": None, "at_unix": None}
+# Giant-fiber sweep is deterministic (fixed seeds): cache the result
+# per (brain_source, trials) so repeat clicks are instant, and
+# precompute the default sweep in a background thread at startup so
+# the first click usually hits the cache. First-ever run on Render
+# free CPU took ~81 s with progress shown (2026-12-30).
+_GF_RESULT_CACHE: dict = {}
 # Persistent-state step budgets per tick. Rate: 4 steps x 18 Hz = 72
 # integration steps/s carried across ticks (was 12 steps from a=0 every
 # tick); steady state is the same fixed point, reached by integration.
@@ -475,6 +481,16 @@ class Session:
             trials = max(1, min(12, int(trials_per_cell)))
         except (TypeError, ValueError):
             trials = 6
+        cached = _GF_RESULT_CACHE.get((self.brain_source, trials))
+        if cached is not None:
+            self.experiment = {"status": "done", "result": cached,
+                               "error": None,
+                               "progress": {"done": 5 * 2 * trials,
+                                            "total": 5 * 2 * trials}}
+            self._log_event("gf_experiment",
+                            "giant-fiber experiment done "
+                            "(deterministic cached result)")
+            return
         self.experiment = {"status": "running", "result": None,
                            "error": None, "trials_per_cell": trials,
                            "progress": {"done": 0,
@@ -497,7 +513,9 @@ class Session:
             loop = None
         if loop is None:  # tests / sync callers
             try:
-                self.experiment = {"status": "done", "result": run(),
+                result = run()
+                _GF_RESULT_CACHE[(self.brain_source, trials)] = result
+                self.experiment = {"status": "done", "result": result,
                                    "error": None}
             except Exception as exc:
                 self.experiment = {"status": "error", "result": None,
@@ -506,6 +524,7 @@ class Session:
         async def _run():
             try:
                 result = await asyncio.to_thread(run)
+                _GF_RESULT_CACHE[(self.brain_source, trials)] = result
                 self.experiment = {"status": "done", "result": result,
                                    "error": None}
                 self._log_event("gf_experiment",
@@ -841,6 +860,17 @@ def create_app(connections=None, neurons=None, source_label=None,
     # concurrent sessions are unaffected (last disconnect wins).
     resume_state: dict = {"world": None, "mode": None, "seq": 0,
                           "gf_cut": False, "at": 0.0}
+    def _precompute_gf():
+        try:
+            result = run_giant_fiber_experiment(
+                conn, brain_source=spec["brain_source"],
+                trials_per_cell=6)
+            _GF_RESULT_CACHE[(spec["brain_source"], 6)] = result
+        except Exception:
+            pass  # on-demand run remains available
+    import threading as _threading
+    _threading.Thread(target=_precompute_gf, daemon=True,
+                      name="gf-precompute").start()
 
     @app.get("/health")
     async def health():
