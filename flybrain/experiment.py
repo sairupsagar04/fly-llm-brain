@@ -132,6 +132,146 @@ def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
     }
 
 
+# --- Fast trial engine -------------------------------------------------
+# The original trial path rebuilt the sensory dict (thousands of
+# neurons), re-ran an identical 32-step cruise warm-up, and stored a
+# full activation history list per step, for every one of 60 trials.
+# Locally ~0.5 s/trial; on Render free shared CPU competing with the
+# 18 Hz tick thread it ran >90 s with no result (Arc, 2026-12-30).
+# This engine caches CSR + channel/motor index arrays + warm-up once
+# per connectome and steps numpy vectors directly. Same update rule,
+# same channels, same decoder; only bookkeeping is removed.
+_FAST_CACHE: dict = {}
+_CHANNELS_USED = ("vision_center", "looming", "vision_left",
+                  "vision_right", "mechanosensory")
+
+
+class _FastEngine:
+    def __init__(self, conn):
+        import numpy as np
+        from scipy import sparse
+        self.np = np
+        weights = np.asarray(conn.weights, dtype=float)
+        weights = np.where(weights >= 0,
+                           weights * EXCITATORY_GAIN,
+                           weights * RATE_INHIBITORY_GAIN)
+        self.W = sparse.csr_matrix(
+            (weights, np.asarray(conn.indices),
+             np.asarray(conn.indptr)), shape=(conn.n, conn.n))
+        self.channel_idx = {}
+        for ch in _CHANNELS_USED:
+            ids = sensory_from_channels(conn, {ch: 1.0})
+            self.channel_idx[ch] = np.asarray(
+                [conn.index[i] for i in ids], dtype=int)
+        motor: dict[str, list] = {}
+        for n in conn.by_role("motor"):
+            motor.setdefault(n.action or n.name or n.id, []).append(
+                conn.index[n.id])
+        self.motor_idx = {k: np.asarray(v, dtype=int)
+                          for k, v in motor.items()}
+        self.n = conn.n
+        self._warm = None
+        self._cruise_pop = None
+
+    def _input(self, channels):
+        inp = self.np.zeros(self.n)
+        for ch, v in channels.items():
+            idx = self.channel_idx.get(ch)
+            if idx is not None and len(idx):
+                inp[idx] = self.np.maximum(inp[idx],
+                                           max(0.0, min(1.0, v)))
+        return inp
+
+    def _step(self, a, inp, steps):
+        np = self.np
+        for _ in range(steps):
+            a = 0.35 * a + 0.65 * np.tanh(1.6 * (inp + self.W @ a))
+        return a
+
+    def _pop(self, a):
+        return {k: float(a[idx].mean()) if len(idx) else 0.0
+                for k, idx in self.motor_idx.items()}
+
+    def warm(self):
+        if self._warm is None:
+            inp = self._input(CRUISE_CHANNELS)
+            self._warm = self._step(self.np.zeros(self.n), inp,
+                                    WARMUP_STEPS)
+            self._cruise_pop = self._pop(self._warm)
+        return self._warm, self._cruise_pop
+
+
+def _fast_engine(conn):
+    eng = _FAST_CACHE.get(id(conn))
+    if eng is None:
+        eng = _FastEngine(conn)
+        _FAST_CACHE.clear()
+        _FAST_CACHE[id(conn)] = eng
+    return eng
+
+
+def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
+    import numpy as np
+    eng = _fast_engine(conn)
+    rng = random.Random(seed)
+    peak = rng.uniform(0.92, 1.0)
+    warm, cruise_pop = eng.warm()
+    # Modelled trial variation, paired across intact/cut by seed.
+    noise = np.random.default_rng(seed).normal(0.0, 0.01, eng.n)
+    activation = warm + noise
+    filt = CommandFilter()
+    if gf_cut:
+        cruise_pop = {**cruise_pop, "escape_jump": 0.0}
+    filt.update(decode_calibrated(cruise_pop, CRUISE_CHANNELS,
+                                  brain_source=brain_source,
+                                  mode="rate"), 1.0 / TICK_HZ)
+    latency_ticks = None
+    peak_escape = peak_iface = 0.0
+    peak_conn = -999.0
+    final = {}
+    for tick in range(1, MAX_TICKS + 1):
+        looming = peak * min(1.0, tick / ramp_ticks)
+        channels = {**CRUISE_CHANNELS, "looming": looming,
+                    "vision_left": 0.8 * looming,
+                    "vision_right": 0.8 * looming,
+                    "mechanosensory": 0.5 * looming}
+        activation = eng._step(activation, eng._input(channels),
+                               STEPS_PER_TICK)
+        pop = eng._pop(activation)
+        if gf_cut:
+            pop = {**pop, "escape_jump": 0.0}
+        raw = decode_calibrated(pop, channels,
+                                brain_source=brain_source, mode="rate")
+        commands = filt.update(raw, 1.0 / TICK_HZ)
+        comp = raw["components"]["escape"]
+        peak_escape = max(peak_escape, commands["escape"])
+        peak_conn = max(peak_conn, comp["connectome"])
+        peak_iface = max(peak_iface, comp["interface_looming"])
+        final = {"escape": commands["escape"],
+                 "connectome": comp["connectome"],
+                 "interface": comp["interface_looming"]}
+        if latency_ticks is None and commands["escape"] >= ESCAPE_THRESHOLD:
+            latency_ticks = tick
+        if tick >= ramp_ticks + 18 and latency_ticks is not None:
+            break
+    return {
+        "ramp_ticks": ramp_ticks,
+        "condition": "gf_cut" if gf_cut else "gf_intact",
+        "seed": seed,
+        "looming_peak": round(peak, 4),
+        "escaped": latency_ticks is not None,
+        "latency_ticks": latency_ticks,
+        "latency_sim_ms": (round(latency_ticks * 1000.0 / TICK_HZ, 1)
+                           if latency_ticks is not None else None),
+        "peak_escape": round(peak_escape, 4),
+        "peak_escape_connectome": round(peak_conn, 4),
+        "peak_escape_interface": round(peak_iface, 4),
+        "final_escape": round(final.get("escape", 0.0), 4),
+        "final_escape_connectome": round(final.get("connectome", 0.0), 4),
+        "final_escape_interface": round(final.get("interface", 0.0), 4),
+    }
+
+
 def _summarise(trials):
     lat = [t["latency_ticks"] for t in trials if t["escaped"]]
     return {
@@ -159,11 +299,18 @@ def _summarise(trials):
 
 def run_giant_fiber_experiment(conn, brain_source="malecns",
                                ramp_ticks=DEFAULT_RAMP_TICKS,
-                               trials_per_cell=8, seed_base=20261230):
+                               trials_per_cell=8, seed_base=20261230,
+                               progress=None):
     """Speed sweep x intact/cut. Deterministic for a given seed_base."""
     trials_per_cell = max(1, min(24, int(trials_per_cell)))
     ramps = [max(1, min(64, int(r))) for r in ramp_ticks][:8] \
         or list(DEFAULT_RAMP_TICKS)
+    try:
+        _fast_engine(conn)
+        run_trial = _run_trial_fast
+    except Exception:
+        run_trial = _run_trial  # stdlib fallback, slower but correct
+    total = len(ramps) * 2 * trials_per_cell
     trials = []
     for ramp in ramps:
         for gf_cut in (False, True):
@@ -171,8 +318,10 @@ def run_giant_fiber_experiment(conn, brain_source="malecns",
                 # Same seed across intact/cut: paired trials, so the
                 # delta isolates the ablation, not trial variation.
                 seed = seed_base + ramp * 1000 + i
-                trials.append(_run_trial(conn, brain_source, ramp,
-                                         gf_cut, seed))
+                trials.append(run_trial(conn, brain_source, ramp,
+                                        gf_cut, seed))
+                if progress is not None:
+                    progress(len(trials), total)
     summary = []
     for ramp in ramps:
         row = {"ramp_ticks": ramp,

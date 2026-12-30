@@ -164,7 +164,27 @@ export function nextStableState(s: StableState, next: FlightState): StableState 
     : { shown: s.shown, candidate: next, count }
 }
 
+/** Preserve experiment object identity across telemetry publishes
+ *  when nothing changed, so the memoised GF card (and its spinner)
+ *  does not re-render/flicker at publish rate while scrolling. */
+export function sameExperiment(
+  a: GfExperimentState, b: GfExperimentState | undefined,
+): GfExperimentState {
+  if (!b) return a
+  if (a.status === b.status && a.error === b.error
+      && (a.progress?.done ?? -1) === (b.progress?.done ?? -1)
+      && (a.progress?.total ?? -1) === (b.progress?.total ?? -1)
+      && ((a.result == null && b.result == null)
+          || (a.result != null && b.result != null
+              && a.result.summary.length === b.result.summary.length
+              && a.result.trials.length === b.result.trials.length))) {
+    return a
+  }
+  return b
+}
+
 let logOrd = 0
+let lastBackendEventKey = ''
 let logEpoch = 0
 /** Newest backend tick seen (even on throttled publishes), so a user
  *  action logs at the tick it actually happened, not the last
@@ -523,16 +543,28 @@ export const useSimStore = create<SimStore>((set, get) => ({
       p.state === 'EVADING' || p.state === 'LANDED' ||
       p.llm.status !== cur.llm.status ||
       p.llm.request_id !== cur.llm.request_id ||
-      (p.experiment != null && p.experiment.status !== cur.experiment.status) ||
+      (p.experiment != null && (p.experiment.status !== cur.experiment.status
+        || (p.experiment.progress?.done ?? -1)
+           !== (cur.experiment.progress?.done ?? -1))) ||
       (p.gfCut != null && p.gfCut !== cur.gfCut) ||
       // Pill truth: a non-offline payload while the connection pill
       // sits degraded must publish now, not at the next 10 Hz slot.
       (origin === 'backend' && cur.connection === 'connectome-only' &&
         p.llm.status !== 'offline') ||
-      !!(p.events && p.events.length)
+      // Only NEW backend events are urgent. p.events is the full
+      // bounded log riding every tick, so length>0 made every tick
+      // urgent and defeated the 10 Hz publish cap entirely --
+      // panel re-rendered at 18 Hz (scroll/spinner flicker).
+      !!(p.events?.length
+        && `${p.events[p.events.length - 1].tick}:${p.events[p.events.length - 1].text}`
+           !== lastBackendEventKey)
     const nowMs = performance.now()
     if (!shouldPublishTelemetry(lastTelemetryPublishMs, nowMs, urgent)) return
     lastTelemetryPublishMs = nowMs
+    if (p.events?.length) {
+      const last = p.events[p.events.length - 1]
+      lastBackendEventKey = `${last.tick}:${last.text}`
+    }
     set(s => {
     // Pill truth from the payload itself: a backend tick reporting a
     // non-offline LLM proves the lane is up, whatever a starved
@@ -548,7 +580,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       decoderCalibration: p.decoderCalibration ?? s.decoderCalibration,
       commandComponents: p.commandComponents ?? s.commandComponents,
       gfCut: p.gfCut ?? s.gfCut,
-      experiment: p.experiment ?? s.experiment,
+      experiment: sameExperiment(s.experiment, p.experiment),
       proboscisExtend: p.proboscisExtend ?? s.proboscisExtend,
       connection,
     }
@@ -842,7 +874,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
   runGfExperiment: () => {
     if (get().experiment.status === 'running') return
     sendMut({ type: 'run_gf_experiment', trials_per_cell: 6 })
-    set({ experiment: { status: 'running', result: null, error: null } })
+    set({ experiment: { status: 'running', result: null, error: null,
+      progress: { done: 0, total: 60 } } })
     get().logEvent('giant-fiber experiment started (intact vs cut)')
   },
   togglePause: () => {

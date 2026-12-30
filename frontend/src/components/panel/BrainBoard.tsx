@@ -1,5 +1,5 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
-import { useEffect, useState } from 'react'
+import { memo, useCallback, useEffect, useState } from 'react'
 import {
   backendRef, derivePills, isBrowserOwnedMode, useSimStore, type ControlMode,
 } from '../../store/useSimStore'
@@ -7,6 +7,7 @@ import { Bar, Button, Chip, Notice, Section, Segmented, Stat } from '../../ui/pr
 import { tokens } from '../../ui/tokens'
 import {
   HONESTY_FALLBACK, VALIDATION_FALLBACK, experimentCsv, simValueForRow,
+  type GfExperimentState,
 } from '../../sim/experiment'
 
 function Sparkline({ history }: { history: number[] }) {
@@ -29,6 +30,65 @@ function Sparkline({ history }: { history: number[] }) {
   )
 }
 
+
+/** Memoised: telemetry publishes must not re-render this card (and
+ *  restart/flicker its spinner) while scrolling -- it only changes
+ *  when experiment/gfCut/live actually change. */
+const GfSection = memo(function GfSection({ experiment, gfCut, live, onCsv }: {
+  experiment: GfExperimentState; gfCut: boolean; live: boolean
+  onCsv: () => void
+}) {
+  return (
+<Section label="Giant fiber experiment" title="GIANT FIBER ESCAPE">
+  <p className="fineprint">
+    Looming speed sweep, intact vs “cut giant fiber” (DNp01 readout
+    zeroed; labelled interface term unchanged, so Δ = connectome
+    contribution only). Latency in 18 Hz sim ticks — not biological ms.
+  </p>
+  <div className="scenario-row">
+    <Button variant={gfCut ? 'danger' : 'default'} active={gfCut}
+      disabled={!live}
+      onClick={() => useSimStore.getState().toggleGfCut()}>
+      {gfCut ? 'GF CUT — restore' : 'Cut giant fiber'}
+    </Button>
+    <Button variant="primary" disabled={!live || experiment.status === 'running'}
+      loading={experiment.status === 'running'}
+      onClick={() => useSimStore.getState().runGfExperiment()}>
+      {experiment.status === 'running'
+        ? `Running… ${experiment.progress?.done ?? 0}/${experiment.progress?.total ?? 60}`
+        : 'Run speed sweep'}
+    </Button>
+    <Button disabled={!experiment.result} onClick={onCsv}>
+      CSV export
+    </Button>
+  </div>
+  {experiment.status === 'error' && (
+    <Notice tone="error">Experiment failed ({experiment.error ?? 'unknown'}) — sim unaffected.</Notice>
+  )}
+  {experiment.result && (
+    <>
+      <ul className="event-log" style={{ marginTop: 8 }}>
+        {experiment.result.summary.map(row => (
+          <li key={row.ramp_ticks}>
+            ramp {row.ramp_ticks}t ({row.approach}): intact{' '}
+            {row.gf_intact.latency_ticks_median}t · cut{' '}
+            {row.gf_cut.latency_ticks_median}t · Δ{' '}
+            {row.delta.latency_ticks_median_cut_minus_intact}t · esc{' '}
+            {Math.round((row.gf_intact.escape_probability ?? 0) * 100)}%/
+            {Math.round((row.gf_cut.escape_probability ?? 0) * 100)}% ·
+            conn {row.gf_intact.peak_escape_connectome_mean}→
+            {row.gf_cut.peak_escape_connectome_mean} · iface{' '}
+            {row.gf_intact.peak_escape_interface_mean} (unchanged)
+          </li>
+        ))}
+      </ul>
+      <p className="fineprint">{experiment.result.protocol}</p>
+    </>
+  )}
+</Section>
+  )
+})
+
 export default function BrainBoard() {
   const tick = useSimStore(s => s.tick), seq = useSimStore(s => s.seq)
   const state = useSimStore(s => s.stableState.shown), llm = useSimStore(s => s.llm)
@@ -45,7 +105,7 @@ export default function BrainBoard() {
   const proboscisExtend = useSimStore(s => s.proboscisExtend)
   const validation = health?.validation_panel ?? VALIDATION_FALLBACK
   const honesty = health?.honesty ?? HONESTY_FALLBACK
-  const downloadCsv = () => {
+  const downloadCsv = useCallback(() => {
     if (!experiment.result) return
     const blob = new Blob([experimentCsv(experiment.result)],
       { type: 'text/csv' })
@@ -53,7 +113,7 @@ export default function BrainBoard() {
     const a = document.createElement('a')
     a.href = url; a.download = 'giant-fiber-experiment.csv'; a.click()
     URL.revokeObjectURL(url)
-  }
+  }, [experiment.result])
   const [scenario, setScenario] = useState('')
   // Pending elapsed timer: text swap only (reduced-motion safe),
   // tabular via .fineprint; hosted lane runs 15-32s.
@@ -203,51 +263,7 @@ export default function BrainBoard() {
       </Section>
 
 
-      <Section label="Giant fiber experiment" title="GIANT FIBER ESCAPE">
-        <p className="fineprint">
-          Looming speed sweep, intact vs “cut giant fiber” (DNp01 readout
-          zeroed; labelled interface term unchanged, so Δ = connectome
-          contribution only). Latency in 18 Hz sim ticks — not biological ms.
-        </p>
-        <div className="scenario-row">
-          <Button variant={gfCut ? 'danger' : 'default'} active={gfCut}
-            disabled={!live}
-            onClick={() => useSimStore.getState().toggleGfCut()}>
-            {gfCut ? 'GF CUT — restore' : 'Cut giant fiber'}
-          </Button>
-          <Button variant="primary" disabled={!live || experiment.status === 'running'}
-            loading={experiment.status === 'running'}
-            onClick={() => useSimStore.getState().runGfExperiment()}>
-            {experiment.status === 'running' ? 'Running…' : 'Run speed sweep'}
-          </Button>
-          <Button disabled={!experiment.result} onClick={downloadCsv}>
-            CSV export
-          </Button>
-        </div>
-        {experiment.status === 'error' && (
-          <Notice tone="error">Experiment failed ({experiment.error ?? 'unknown'}) — sim unaffected.</Notice>
-        )}
-        {experiment.result && (
-          <>
-            <ul className="event-log" style={{ marginTop: 8 }}>
-              {experiment.result.summary.map(row => (
-                <li key={row.ramp_ticks}>
-                  ramp {row.ramp_ticks}t ({row.approach}): intact{' '}
-                  {row.gf_intact.latency_ticks_median}t · cut{' '}
-                  {row.gf_cut.latency_ticks_median}t · Δ{' '}
-                  {row.delta.latency_ticks_median_cut_minus_intact}t · esc{' '}
-                  {Math.round((row.gf_intact.escape_probability ?? 0) * 100)}%/
-                  {Math.round((row.gf_cut.escape_probability ?? 0) * 100)}% ·
-                  conn {row.gf_intact.peak_escape_connectome_mean}→
-                  {row.gf_cut.peak_escape_connectome_mean} · iface{' '}
-                  {row.gf_intact.peak_escape_interface_mean} (unchanged)
-                </li>
-              ))}
-            </ul>
-            <p className="fineprint">{experiment.result.protocol}</p>
-          </>
-        )}
-      </Section>
+      <GfSection experiment={experiment} gfCut={gfCut} live={live} onCsv={downloadCsv} />
 
       <Section label="Validation panel" title="VALIDATION — MODELLED VS MEASURED">
         <ul className="event-log">

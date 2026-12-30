@@ -132,6 +132,7 @@ body {
 /* ---------- right telemetry rail ---------- */
 .ledger {
   height: 100%; display: flex; flex-direction: column; overflow-y: auto;
+  overscroll-behavior: contain; scrollbar-gutter: stable;
   background: var(--paper); color: var(--ink); border-left: 1px solid var(--line-bright);
   background-image:
     repeating-linear-gradient(to bottom, transparent 0 3px, rgba(255,255,255,.012) 3px 4px),
@@ -228,7 +229,11 @@ body {
   width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
   border: 2px solid currentColor; border-top-color: transparent;
   animation: btn-spin .7s linear infinite;
+  /* Own compositor layer: scroll + telemetry re-renders must not
+     restart/flicker the spinner (Arc playtest 2026-12-30). */
+  will-change: transform; transform: translateZ(0);
 }
+.ledger-section { contain: layout paint; }
 @keyframes btn-spin { to { transform: rotate(360deg); } }
 .segmented {
   display: inline-flex; border: 1px solid var(--line-bright);

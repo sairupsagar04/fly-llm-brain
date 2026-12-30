@@ -476,14 +476,21 @@ class Session:
         except (TypeError, ValueError):
             trials = 6
         self.experiment = {"status": "running", "result": None,
-                           "error": None, "trials_per_cell": trials}
+                           "error": None, "trials_per_cell": trials,
+                           "progress": {"done": 0,
+                                        "total": 5 * 2 * trials}}
         self._log_event("gf_experiment",
                         f"giant-fiber experiment started "
                         f"({trials} trials/cell, intact vs cut)")
+        def _progress(done, total):
+            if self.experiment.get("status") == "running":
+                self.experiment = {**self.experiment,
+                                   "progress": {"done": done,
+                                                "total": total}}
         def run():
             return run_giant_fiber_experiment(
                 self.conn, brain_source=self.brain_source,
-                trials_per_cell=trials)
+                trials_per_cell=trials, progress=_progress)
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:

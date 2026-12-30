@@ -59,6 +59,7 @@ export interface GfExperimentResult {
 }
 
 export interface GfExperimentState {
+  progress?: { done: number; total: number } | null
   status: 'idle' | 'running' | 'done' | 'error'
   result: GfExperimentResult | null
   error: string | null

@@ -122,3 +122,21 @@ class TestSugarBitterProboscis(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSweepPerformanceRegression(unittest.TestCase):
+    def test_full_sweep_completes_fast_with_progress(self):
+        # Arc 2026-12-30: sweep stuck Running >90 s on Render.
+        # Fast engine must finish 60 trials in seconds locally and
+        # report progress to completion.
+        import time
+        seen = []
+        t0 = time.time()
+        result = run_giant_fiber_experiment(
+            malecns(), brain_source="malecns",
+            trials_per_cell=6,
+            progress=lambda d, total: seen.append((d, total)))
+        elapsed = time.time() - t0
+        self.assertEqual(seen[-1], (60, 60))
+        self.assertEqual(len(result["summary"]), 5)
+        self.assertLess(elapsed, 20.0)
