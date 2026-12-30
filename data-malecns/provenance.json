@@ -1,0 +1,95 @@
+{
+ "dataset": "MaleCNS v1.0 (adult male Drosophila central nervous system) subcircuit",
+ "sex": "male (dimorphism annotation preserved per neuron when present; do not mix silently with female FlyWire FAFB)",
+ "extracted_with": "tools/extract_malecns.py",
+ "license": "CC BY 4.0 (attribution required). MaleCNS / Janelia FlyEM, Google Research, University of Cambridge, MRC LMB. See DATA_LICENSE.md.",
+ "citations": [
+  "Berg et al., Cell 2026 (MaleCNS v1.0)",
+  "male-cns.janelia.org"
+ ],
+ "sources": {
+  "weights": {
+   "file": "connectome-weights-male-cns-v1.0-minconf-0.5-traced-only.feather",
+   "bytes": 508025642,
+   "md5": "6601d4ad0afa99fd03eb087965ef2423"
+  },
+  "annotations": {
+   "file": "body-annotations-male-cns-v1.0-minconf-0.5.feather",
+   "bytes": 14483314,
+   "md5": "50a7718770c57220f160ba4f431ab89e"
+  },
+  "neurotransmitters": {
+   "file": "body-neurotransmitters-male-cns-v1.0.feather",
+   "bytes": 43282834,
+   "md5": "3d842b12fe5c49eefade528d7dd24a1f"
+  },
+  "optic_columns": {
+   "file": "optic-column-type-assignments-v1.0.xlsx",
+   "bytes": 111565,
+   "md5": "a875f5c968298b63a278f2a4ddf6b523",
+   "origin": "flyconnectome/2025malecns supplemental_data",
+   "note": "provenance/reference only; full LPLC2/LC4 type pools kept, no single column faked"
+  }
+ },
+ "selection": {
+  "max_neurons": 8000,
+  "min_synapses": 5.0,
+  "orn_cap_per_type_side": 4,
+  "gustatory_cap_per_type": 4,
+  "flight_dn_cap": 200,
+  "foma_in_annotations": 0,
+  "foma_note": "Foma absent from MaleCNS v1.0 type annotations (verified 2026-12-30); not invented, no substitute labelled as Foma.",
+  "sensory_seeds": 732,
+  "motor_seeds": 207,
+  "gustatory_seeds_kept": 211,
+  "orn_kept": 421,
+  "flight_dn_kept": 199,
+  "seed_labels": {
+   "motor:escape_jump": 2,
+   "motor:turn_right": 2,
+   "motor:turn_left": 2,
+   "motor:walk": 2,
+   "sensory:looming": 185,
+   "sensory:vision_left": 71,
+   "sensory:vision_right": 55,
+   "sensory:odor_left": 209,
+   "sensory:odor_right": 212,
+   "motor:flight": 199,
+   "interneuron:gustatory_seed": 211
+  },
+  "interneurons_kept": 6848,
+  "pruned_isolated": 2,
+  "neurons_total": 7998,
+  "edges_written": 327173,
+  "weight_rows_total": 25563197,
+  "role_counts": {
+   "motor": 207,
+   "interneuron": 7059,
+   "sensory": 732
+  },
+  "sensory_channels": {
+   "odor_right": 212,
+   "looming": 185,
+   "vision_left": 71,
+   "vision_right": 55,
+   "odor_left": 209
+  },
+  "motor_actions": {
+   "escape_jump": 2,
+   "flight": 199,
+   "turn_right": 2,
+   "turn_left": 2,
+   "walk": 2
+  },
+  "nt_predicted_counts": {
+   "acetylcholine": 5710,
+   "gaba": 1176,
+   "(unclear/none)": 145,
+   "glutamate": 923,
+   "octopamine": 25,
+   "serotonin": 5,
+   "dopamine": 14
+  }
+ },
+ "heuristic_warning": "Sensory/motor labels are a simulator-interface mapping from cell type/side, not measured function. Neurotransmitters are consensus predictions. Rate/spiking dynamics are abstractions; readouts are not biological measurements."
+}
