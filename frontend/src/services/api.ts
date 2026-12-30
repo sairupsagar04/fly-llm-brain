@@ -46,6 +46,19 @@ export function pickServerTimeMs(p: Record<string, any>): number | undefined {
     'server_ts_ms', 'time_ms', 'serverTimeMs',
   ])
   if (ms !== undefined) return ms
+  // Current backend shape: server_time is an OBJECT
+  // {wall_unix, monotonic_s}. The numeric-only read returned
+  // undefined, so PoseBuffer fell back to client RECEIVE time and
+  // bursty WS delivery compressed 55 ms ticks into ~0 ms spacing --
+  // the fly visually teleported. monotonic_s gives true tick
+  // spacing; ServerClockMapper anchors its epoch client-side.
+  const st = p.server_time
+  if (st && typeof st === 'object') {
+    const mono = pickNum(st, ['monotonic_s', 'monotonic', 'mono_s'])
+    if (mono !== undefined) return mono * 1000
+    const wall = pickNum(st, ['wall_unix', 'wall_s', 'unix_s'])
+    if (wall !== undefined) return wall > 1e11 ? wall : wall * 1000
+  }
   const sec = pickNum(p, ['server_time', 'server_timestamp', 'timestamp', 'ts'])
   if (sec === undefined) return undefined
   // Epoch seconds are ~1.7e9; epoch ms ~1.7e12; monotonic s are small.

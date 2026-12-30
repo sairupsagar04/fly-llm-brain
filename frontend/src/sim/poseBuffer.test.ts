@@ -264,3 +264,20 @@ describe('adaptive interpolation delay (bursty spiking ticks)', () => {
     expect(mapped - (10_000 + 1000)).toBeLessThanOrEqual(25)
   })
 })
+
+describe('visual continuity guard (teleport regression)', () => {
+  it('bursty tick delivery never moves the visual pose > speed bound/frame', () => {
+    const b = new PoseBuffer()
+    // 18 ticks of flight (1 m apart in x) all delivered in one burst
+    // with compressed receive timestamps -- the old teleport.
+    for (let i = 0; i < 18; i++) b.push(sample(1000 + i * 2, i * 0.25, { seq: i }))
+    let prev = b.sampleAt(1100)!.pos
+    for (let f = 1; f <= 60; f++) {
+      const pose = b.sampleAt(1100 + f * 16.7)!
+      const step = Math.hypot(pose.pos[0] - prev[0], pose.pos[1] - prev[1],
+        pose.pos[2] - prev[2])
+      expect(step).toBeLessThanOrEqual(5.5 * 0.0167 + 0.021)
+      prev = pose.pos
+    }
+  })
+})

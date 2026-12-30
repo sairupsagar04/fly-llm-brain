@@ -304,7 +304,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
     st.motor = { left_turn: 0, right_turn: 0, thrust: 0, escape: 0, climb: 0, dive: 0, pitch: 0 }
     if (st.time >= st.takeoffAt) {
       st.landed = false
-      st.pos[1] += 0.35
+      st.vySmooth = 0.9 // climb out smoothly; +0.35 m y-jump was a teleport
       st.saccadeTurn = 1.1 // ease away from the food patch (no instant flip)
       st.prevFoodDist = Infinity
       st.lastEvent = 'Fed — taking off again'
@@ -352,7 +352,8 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
       st.landed = true
       st.landedCount += 1
       st.reward += 10
-      st.pos = [nf.food.pos[0], nf.food.pos[1] + 0.22, nf.food.pos[2]]
+      // Land in place: snapping xz to the food centre teleported
+      // the fly up to 0.5 m in one step.
       st.feedUntil = st.time + 3
       st.takeoffAt = st.time + 3
       st.state = 'LANDED'
@@ -377,7 +378,7 @@ export function stepSim(st: SimState, env: Env, genome: Genome, dt: number,
 
   if (mode === 'evolved_mlp' && nf && nf.d < 0.5 && st.pos[1] - nf.food.pos[1] < 0.45) {
     st.landed = true; st.landedCount += 1; st.reward += 10
-    st.pos = [nf.food.pos[0], nf.food.pos[1] + 0.22, nf.food.pos[2]]
+    // Land in place (no centre snap -- see above).
     st.feedUntil = st.time + 3; st.takeoffAt = st.time + 3
     st.state = 'LANDED'; st.lastEvent = 'Landed on food (+10) — MLP only'
     return

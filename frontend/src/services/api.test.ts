@@ -38,6 +38,16 @@ describe('normalizePayload Phase 0/1 fields (defensive)', () => {
     expect(p.seq).toBe(7)
   })
 
+  it('reads backend server_time OBJECT (monotonic_s) -- teleport regression', () => {
+    // Live backend shape; numeric-only parsing returned undefined
+    // and bursty receive-time spacing teleported the visual fly.
+    const p = normalizePayload({ ...baseTick,
+      server_time: { wall_unix: 1_798_644_434.6, monotonic_s: 432_845.046 } })!
+    expect(p.serverTimeMs).toBeCloseTo(432_845_046, 0)
+    expect(pickServerTimeMs({ server_time: { wall_unix: 1_700_000_000 } }))
+      .toBe(1_700_000_000_000)
+  })
+
   it('rejects malformed ticks', () => {
     expect(normalizePayload(null)).toBeNull()
     expect(normalizePayload({ tick: 'x' })).toBeNull()

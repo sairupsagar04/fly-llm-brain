@@ -825,6 +825,15 @@ def create_app(connections=None, neurons=None, source_label=None,
                        allow_methods=["*"], allow_headers=["*"])
     health_cache = {"at": 0.0, "llm": False}
     tick_stats = TickStats()
+    # Session resume: a dropped WS (Render/network flap) used to
+    # create a FRESH world at spawn on reconnect -- the fly
+    # teleported across the meadow. Keep the last disconnected
+    # session's world/mode/seq for 5 minutes and adopt it on the
+    # next connect. Single-demo tradeoff: a different visitor
+    # connecting inside that window inherits the previous world;
+    # concurrent sessions are unaffected (last disconnect wins).
+    resume_state: dict = {"world": None, "mode": None, "seq": 0,
+                          "gf_cut": False, "at": 0.0}
 
     @app.get("/health")
     async def health():
@@ -841,6 +850,13 @@ def create_app(connections=None, neurons=None, source_label=None,
     async def ws(websocket: WebSocket):
         await websocket.accept()
         session = Session(conn, client, tick_stats=tick_stats)
+        if (resume_state["world"] is not None
+                and time.monotonic() - resume_state["at"] < 300):
+            session.world = resume_state["world"]
+            session.mode = resume_state["mode"] or session.mode
+            session.seq = resume_state["seq"]
+            session.gf_cut = resume_state["gf_cut"]
+            resume_state["world"] = None
 
         async def receiver():
             try:
@@ -867,6 +883,9 @@ def create_app(connections=None, neurons=None, source_label=None,
             logging.getLogger("flybrain.server").warning(
                 "ws session ended: %r", exc)
         finally:
+            resume_state.update(world=session.world, mode=session.mode,
+                                seq=session.seq, gf_cut=session.gf_cut,
+                                at=time.monotonic())
             recv_task.cancel()
             if session._llm_task:
                 session._llm_task.cancel()

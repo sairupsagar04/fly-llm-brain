@@ -556,7 +556,11 @@ function BackgroundMeadow() {
           c: new THREE.Color().setHSL(0.29 + rng() * 0.05, 0.42, 0.24 + rng() * 0.13) }
       })
     return {
-      trees: place(64, 24, 52), bushes: place(130, 15, 46), rocks: place(90, 9, 44),
+      // Decorative only -- NOT in the collision obstacle list, so
+      // every instance must sit beyond the flyable radius
+      // (WORLD_RADIUS 30, soft steering bound 26) or the fly
+      // visibly passes through rocks/bushes/trees.
+      trees: place(64, 34, 58), bushes: place(130, 33, 54), rocks: place(90, 32, 52),
     }
   }, [])
   const canopyGeo = useMemo(() => {

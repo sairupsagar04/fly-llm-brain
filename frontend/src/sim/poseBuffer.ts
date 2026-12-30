@@ -39,6 +39,11 @@ export const SNAP_DISTANCE_M = 4
 /** A tick gap longer than this (reconnect, long stall) re-anchors. */
 export const SNAP_GAP_MS = 1500
 const MAX_SAMPLES = 64
+/** Visual continuity guard: the rendered pose may never move faster
+ *  than this, however bursty/stalled tick delivery was. Catch-up
+ *  glides at this speed instead of teleporting. Max sim speed is
+ *  4.4 m/s + 0.6 impulse, so 5.5 never binds in steady flight. */
+export const MAX_VISUAL_SPEED_M_S = 5.5
 const MAX_HEADING_RATE = 6 // rad/s clamp for extrapolation
 
 export interface PoseSample {
@@ -151,6 +156,7 @@ export class PoseBuffer {
   /** Recent inter-tick gaps (ms) driving the adaptive delay. */
   private gaps: number[] = []
   private smoothedDelayMs = INTERP_DELAY_MS
+  private lastVisual: { nowMs: number; pos: Vec3; snap: number } | null = null
 
   /** Delay that keeps the render target bracketed at the observed
    *  tick cadence: p90 gap + margin, clamped, smoothed per push so
@@ -175,6 +181,7 @@ export class PoseBuffer {
     if (this.samples.length > 0 && snap) this.snapCounter += 1
     this.samples = []
     this.lastSeq = null
+    this.lastVisual = null
     this.gaps = []
     this.smoothedDelayMs = INTERP_DELAY_MS
   }
@@ -232,6 +239,27 @@ export class PoseBuffer {
    * delay (explicit delayMs overrides, for tests).
    */
   sampleAt(nowMs: number, delayMs?: number): InterpolatedPose | null {
+    const pose = this.sampleRaw(nowMs, delayMs)
+    if (!pose) return null
+    const last = this.lastVisual
+    if (last && last.snap === this.snapCounter && nowMs > last.nowMs
+        && nowMs - last.nowMs < 1000) {
+      const maxStep = MAX_VISUAL_SPEED_M_S * (nowMs - last.nowMs) / 1000 + 0.02
+      const d = dist(pose.pos, last.pos)
+      if (d > maxStep) {
+        const f = maxStep / d
+        pose.pos = [
+          last.pos[0] + (pose.pos[0] - last.pos[0]) * f,
+          last.pos[1] + (pose.pos[1] - last.pos[1]) * f,
+          last.pos[2] + (pose.pos[2] - last.pos[2]) * f,
+        ] as Vec3
+      }
+    }
+    this.lastVisual = { nowMs, pos: [...pose.pos] as Vec3, snap: this.snapCounter }
+    return pose
+  }
+
+  private sampleRaw(nowMs: number, delayMs?: number): InterpolatedPose | null {
     const n = this.samples.length
     if (n === 0) return null
     const newest = this.samples[n - 1]

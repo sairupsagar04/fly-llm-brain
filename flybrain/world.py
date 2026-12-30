@@ -69,12 +69,17 @@ VISION_HALF_ANGLE = 1.6
 TASTE_RANGE = 2.0
 FEEDING_RANGE = 0.9
 FOOD_KINDS = ("sugar", "bitter")
-# Collision response (Phase 1): positional push-out is spread over this
-# many ticks instead of teleporting in one tick, plus a decaying outward
-# velocity impulse. Deep penetration (centre well inside the obstacle)
-# uses the larger fraction so the fly cannot get stuck inside.
+# Collision response: swept substep clamp to the obstacle boundary
+# (no penetration, no tunnelling) plus a decaying outward impulse.
+# The old spread-over-3-ticks correction let the fly visibly pass
+# INTO/THROUGH rocks for several ticks (Arc playtest 2026-12-30).
+# A correction larger than COLLISION_MAX_CORRECTION_M in one tick
+# only happens when an obstacle is placed on top of the fly; that
+# case still eases out over ticks instead of teleporting.
 COLLISION_CORRECTION_TICKS = 3
 COLLISION_DEEP_FRACTION = 0.6
+COLLISION_MAX_CORRECTION_M = 0.30
+COLLISION_SUBSTEP_M = 0.05  # max travel per collision substep
 COLLISION_IMPULSE_GAIN = 2.0      # impulse speed per metre of penetration
 COLLISION_IMPULSE_MAX = 0.6       # m/s cap on the impulse kick
 COLLISION_IMPULSE_TAU_S = 0.12    # impulse decay time constant
@@ -388,7 +393,7 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
         if world.time >= world.takeoff_at:
             world.landed = False
             world.landed_kind = ""
-            world.pos[1] += 0.35
+            world.vy_smooth = 0.9  # climb out; +0.35 y-jump teleported
             world.turn_rate = 1.0  # ease away, no instant flip
         # Landed on sugar is the feeding state (proboscis extended,
         # sensory.feeding ~0.9); the frontend maps FEEDING to its
@@ -432,54 +437,65 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     # reported in vel, so the payload velocity matches actual motion.
     world.vel = [fx * speed + world.impulse_vel[0], vy,
                  fz * speed + world.impulse_vel[1]]
-    world.pos = [world.pos[0] + world.vel[0] * dt,
-                 world.pos[1] + vy * dt,
-                 world.pos[2] + world.vel[2] * dt]
+    # Substepped integration with boundary clamp: travel per substep
+    # <= COLLISION_SUBSTEP_M, and every substep ends outside every
+    # obstacle cylinder the fly is below the top of -- so the fly
+    # slides around rocks instead of penetrating/tunnelling, and
+    # per-tick displacement stays bounded by speed*dt + one capped
+    # correction (no teleport step).
+    travel = math.hypot(world.vel[0], world.vel[1], world.vel[2]) * dt
+    substeps = max(1, math.ceil(travel / COLLISION_SUBSTEP_M))
+    sdt = dt / substeps
+    correction_budget = COLLISION_MAX_CORRECTION_M  # per tick total
+    for _ in range(substeps):
+        world.pos = [world.pos[0] + world.vel[0] * sdt,
+                     world.pos[1] + vy * sdt,
+                     world.pos[2] + world.vel[2] * sdt]
+        new_ground = terrain_height(world.pos[0], world.pos[2])
+        world.pos[1] = _clamp(world.pos[1], new_ground + 0.38,
+                              new_ground + 7)
+        for o in world.obstacles:
+            dx, dz = world.pos[0] - o.pos[0], world.pos[2] - o.pos[2]
+            dh = math.hypot(dx, dz)
+            boundary = o.radius + 0.18
+            if dh < boundary and world.pos[1] < o.pos[1] + o.height:
+                nx, nz = (dx / dh, dz / dh) if dh > 0.001 else (-fx, -fz)
+                push = boundary - dh
+                applied = min(push, correction_budget)
+                correction_budget -= applied
+                world.pos[0] += nx * applied
+                world.pos[2] += nz * applied
+                if push > applied:
+                    # Obstacle placed on the fly: queue the rest,
+                    # eased out below over following ticks.
+                    world.pending_correction[0] += nx * (push - applied)
+                    world.pending_correction[1] += nz * (push - applied)
+                    world.pending_correction_ticks = max(
+                        world.pending_correction_ticks,
+                        COLLISION_CORRECTION_TICKS)
+                impulse_along = (world.impulse_vel[0] * nx
+                                 + world.impulse_vel[1] * nz)
+                impulse_target = min(COLLISION_IMPULSE_MAX,
+                                     COLLISION_IMPULSE_GAIN * push)
+                if impulse_along < impulse_target:
+                    kick = impulse_target - impulse_along
+                    world.impulse_vel[0] += nx * kick
+                    world.impulse_vel[1] += nz * kick
     impulse_decay = math.exp(-dt / COLLISION_IMPULSE_TAU_S)
     world.impulse_vel = [world.impulse_vel[0] * impulse_decay,
                          world.impulse_vel[1] * impulse_decay]
-    new_ground = terrain_height(world.pos[0], world.pos[2])  # new xz, not old
-    world.pos[1] = _clamp(world.pos[1], new_ground + 0.38, new_ground + 7)
-    # Collision response (Phase 1): the old code teleported pos by the
-    # full push-out in one tick. Now the correction is queued and spread
-    # in equal installments over COLLISION_CORRECTION_TICKS ticks, plus
-    # a capped outward velocity impulse. New penetration tops the queue
-    # up only by the shortfall the queued remainder does not already
-    # cover; deep penetration applies COLLISION_DEEP_FRACTION at once
-    # so the fly cannot remain stuck near an obstacle centre.
-    for o in world.obstacles:
-        dx, dz = world.pos[0] - o.pos[0], world.pos[2] - o.pos[2]
-        dh = math.hypot(dx, dz)
-        if dh < o.radius + 0.16 and world.pos[1] < o.pos[1] + o.height:
-            push = o.radius + 0.18 - dh
-            nx, nz = (dx / dh, dz / dh) if dh > 0.001 else (1.0, 0.0)
-            queued_along = (world.pending_correction[0] * nx
-                            + world.pending_correction[1] * nz)
-            shortfall = push - queued_along
-            if shortfall > 0:
-                world.pending_correction[0] += nx * shortfall
-                world.pending_correction[1] += nz * shortfall
-                world.pending_correction_ticks = max(
-                    world.pending_correction_ticks,
-                    COLLISION_CORRECTION_TICKS)
-            impulse_along = (world.impulse_vel[0] * nx
-                             + world.impulse_vel[1] * nz)
-            impulse_target = min(COLLISION_IMPULSE_MAX,
-                                 COLLISION_IMPULSE_GAIN * push)
-            if impulse_along < impulse_target:
-                kick = impulse_target - impulse_along
-                world.impulse_vel[0] += nx * kick
-                world.impulse_vel[1] += nz * kick
-            if dh < 0.5 * (o.radius + 0.16):
-                deep = COLLISION_DEEP_FRACTION * push
-                world.pos[0] += nx * deep
-                world.pos[2] += nz * deep
-                world.pending_correction[0] -= nx * deep
-                world.pending_correction[1] -= nz * deep
     if world.pending_correction_ticks > 0:
-        ticks_left = world.pending_correction_ticks
-        step = [world.pending_correction[0] / ticks_left,
-                world.pending_correction[1] / ticks_left]
+        # Eased remainder (placed-on-fly case only), capped per tick
+        # so even this never teleports.
+        step = [world.pending_correction[0]
+                / world.pending_correction_ticks,
+                world.pending_correction[1]
+                / world.pending_correction_ticks]
+        step_len = math.hypot(*step)
+        cap = min(COLLISION_MAX_CORRECTION_M, correction_budget)
+        if step_len > cap:
+            f = cap / step_len if cap > 0 else 0.0
+            step = [step[0] * f, step[1] * f]
         world.pos[0] += step[0]
         world.pos[2] += step[1]
         world.pending_correction[0] -= step[0]
@@ -499,7 +515,8 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
             world.landed = True
             world.landed_kind = "sugar"
             world.takeoff_at = world.time + 3.0
-            world.pos = [f.pos[0], f.pos[1] + 0.22, f.pos[2]]
+            # Land in place: snapping to the food centre moved
+            # the fly up to 0.55 m in one tick (teleport).
             world.state = "FEEDING"
             return world.state
     att = 1 - math.exp(-6 * dt)

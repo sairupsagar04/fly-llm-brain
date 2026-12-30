@@ -312,30 +312,26 @@ class TestCollisionSmoothing(unittest.TestCase):
         w.speed_smooth = 0.45
         return w
 
-    def test_shallow_push_spread_over_ticks_not_teleport(self):
+    def test_shallow_push_clamps_to_boundary_no_penetration(self):
+        # 2026-12-30 contract change: spread correction let the fly
+        # visibly penetrate rocks; now the substep clamp ends the
+        # tick outside the contact radius, step still bounded.
         radius, dh = 0.55, 0.60
-        push = radius + 0.18 - dh  # 0.13 m to the old teleport boundary
         w = self.world_overlapping(dh, radius)
         step_body(w, dict(self.COMMANDS), dict(self.SENSORY), DT)
-        # One tick must NOT reach the old instant boundary (0.73).
-        self.assertLess(w.pos[0], radius + 0.18)
-        self.assertGreater(w.pos[0], dh)  # but it did move outward
-        self.assertGreater(math.hypot(*w.impulse_vel), 0.0)
-        # Correction completes over the following ticks: fly ends up
-        # outside the contact radius with the queue drained.
-        for _ in range(12):
-            step_body(w, dict(self.COMMANDS), dict(self.SENSORY), DT)
         self.assertGreaterEqual(w.pos[0], radius + 0.16)
-        self.assertEqual(w.pending_correction_ticks, 0)
+        self.assertLess(w.pos[0] - dh, 0.35)  # bounded, not teleport
+        self.assertGreater(math.hypot(*w.impulse_vel), 0.0)
 
     def test_deep_penetration_gets_large_fraction_immediately(self):
         radius, dh = 0.55, 0.10
         push = radius + 0.18 - dh
         w = self.world_overlapping(dh, radius)
         step_body(w, dict(self.COMMANDS), dict(self.SENSORY), DT)
-        # >=60% of push applied at once (plus flight motion), so the
-        # fly cannot sit near the centre waiting for installments.
-        self.assertGreaterEqual(w.pos[0] - dh, 0.6 * push)
+        # Capped correction (0.30 m) applied at once -- at least the
+        # old 60% deep fraction -- remainder eases out, bounded.
+        self.assertGreaterEqual(w.pos[0] - dh, 0.30)  # full cap + flight
+        self.assertLessEqual(w.pos[0] - dh, 0.35)
 
     def test_impulse_decays(self):
         w = self.world_overlapping(0.60)

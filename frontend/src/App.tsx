@@ -8,7 +8,6 @@ import {
   acceptBackendPayload, backendRef, isBrowserOwnedMode, poseBuffer,
   serverClock, simRef, useSimStore,
 } from './store/useSimStore'
-import { createSim } from './sim/engine'
 
 /** ?freeze=1 pauses on load so screenshots are comparable. */
 const freeze = new URLSearchParams(window.location.search).get('freeze') === '1'
@@ -44,6 +43,7 @@ export default function App() {
         simRef.sim.roll = p.fly.rot[2]
         simRef.sim.wing_speed = p.fly.wing_speed
         simRef.sim.state = p.state
+        simRef.sim.time = Math.max(simRef.sim.time, p.tick / 18)
         simRef.sim.landed = p.state === 'LANDED'
         // Phase 1: timestamped tick into the interpolation buffer.
         // Server timestamp (when present) gives jitter-free spacing;
@@ -66,7 +66,11 @@ export default function App() {
           poseBuffer.clear()
           serverClock.reset()
         }
-        if (s === 'mock' && simRef.sim.time === 0) simRef.sim = createSim(11)
+        // Never respawn the local sim on a backend->mock flap: the
+        // local sim already mirrors the last backend pose (synced
+        // per tick above), so mock flight continues from where the
+        // fly actually is. Recreating it teleported the fly to
+        // spawn whenever the socket dropped.
       },
       h => useSimStore.getState().setHealth(h),
     )
