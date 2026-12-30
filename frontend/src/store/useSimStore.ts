@@ -12,6 +12,8 @@ import {
 
 export { isBrowserOwnedMode }
 import { PoseBuffer, ServerClockMapper, quatFromPose, type PoseSampleMode, type Quat } from '../sim/poseBuffer'
+import type { GfExperimentState, HonestyInfo, ValidationRow } from '../sim/experiment'
+export type { GfExperimentState, HonestyInfo, ValidationRow }
 
 export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
 export type CameraMode = 'orbit' | 'chase' | 'pov'
@@ -54,6 +56,8 @@ export interface BackendHealth {
   tick_ms?: number | null
   decoder?: Record<string, number> | null
   warnings?: string[]
+  validation_panel?: ValidationRow[] | null
+  honesty?: HonestyInfo | null
 }
 export type SourceMode = 'auto' | 'live' | 'mock'
 export type ConnectionState = 'mock' | 'connected' | 'connecting' | 'connectome-only'
@@ -76,6 +80,9 @@ export interface TickPayload {
   fly: { pos: Vec3; vel: Vec3; rot: Vec3; wing_speed: number }
   sensory: Sensory; motor: Motor; state: FlightState; llm: LlmInfo
   training?: TrainingInfo
+  gfCut?: boolean
+  experiment?: GfExperimentState
+  proboscisExtend?: number
   pathways?: Pathways
   mode?: ControlMode
   motor_raw?: Record<string, number>
@@ -410,6 +417,11 @@ interface SimStore {
   showRays: boolean; toggleRays: () => void
   showDevMeter: boolean; toggleDevMeter: () => void
   backendMode: string | null
+  gfCut: boolean
+  experiment: GfExperimentState
+  proboscisExtend: number
+  toggleGfCut: () => void
+  runGfExperiment: () => void
   decoder: Record<string, number> | null
   decoderCalibration: Record<string, number> | null
   commandComponents: Record<string, number> | null
@@ -467,6 +479,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
   paused: false, cameraMode: 'chase', connection: 'connecting',
   source: 'auto', controlMode: 'connectome_rate', pathways: null, health: null,
   lightOn: true, threatActive: false, placement: 'none', showRays: true,
+  gfCut: false, experiment: { status: 'idle', result: null, error: null },
+  proboscisExtend: 0,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
@@ -509,6 +523,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
       p.state === 'EVADING' || p.state === 'LANDED' ||
       p.llm.status !== cur.llm.status ||
       p.llm.request_id !== cur.llm.request_id ||
+      (p.experiment != null && p.experiment.status !== cur.experiment.status) ||
+      (p.gfCut != null && p.gfCut !== cur.gfCut) ||
       // Pill truth: a non-offline payload while the connection pill
       // sits degraded must publish now, not at the next 10 Hz slot.
       (origin === 'backend' && cur.connection === 'connectome-only' &&
@@ -531,6 +547,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
       decoder: p.decoder ?? s.decoder,
       decoderCalibration: p.decoderCalibration ?? s.decoderCalibration,
       commandComponents: p.commandComponents ?? s.commandComponents,
+      gfCut: p.gfCut ?? s.gfCut,
+      experiment: p.experiment ?? s.experiment,
+      proboscisExtend: p.proboscisExtend ?? s.proboscisExtend,
       connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
@@ -811,6 +830,20 @@ export const useSimStore = create<SimStore>((set, get) => ({
     markPendingWorld(get().counts, get().threatActive)
     get().logEvent(`dropped food @ ${formatXZ(pos)}` +
       (evicting ? ` (oldest food removed, cap ${MAX_FOODS})` : ''))
+  },
+  toggleGfCut: () => {
+    const cut = !get().gfCut
+    sendMut({ type: 'set_gf_cut', cut })
+    set({ gfCut: cut })
+    get().logEvent(cut
+      ? 'giant fiber CUT (DNp01 zeroed; interface unchanged)'
+      : 'giant fiber restored (DNp01 intact)')
+  },
+  runGfExperiment: () => {
+    if (get().experiment.status === 'running') return
+    sendMut({ type: 'run_gf_experiment', trials_per_cell: 6 })
+    set({ experiment: { status: 'running', result: null, error: null } })
+    get().logEvent('giant-fiber experiment started (intact vs cut)')
   },
   togglePause: () => {
     const paused = !get().paused

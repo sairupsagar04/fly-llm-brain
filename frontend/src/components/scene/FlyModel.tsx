@@ -47,6 +47,8 @@ export default function FlyModel() {
   const legs = useRef<(THREE.Group | null)[]>([])
   const haltereL = useRef<THREE.Group>(null!), haltereR = useRef<THREE.Group>(null!)
   const abdomen = useRef<THREE.Group>(null!)
+  const proboscis = useRef<THREE.Group>(null!)
+  const proboscisLevel = useRef(0)
   const flashMat = useRef<THREE.MeshStandardMaterial>(null!)
   const ring = useRef<THREE.Mesh>(null!)
   const shadow = useRef<THREE.Mesh>(null!)
@@ -180,6 +182,17 @@ export default function FlyModel() {
       l.rotation.x = gait * (1 - tuck) + tuck * 0.38
       l.rotation.z = leg.side * tuck * -0.22
     })
+    // proboscis extension from decoder command (modelled feeding
+    // interface term; sugar extends, bitter suppresses). Smoothed
+    // so it unfurls instead of snapping with 10 Hz telemetry.
+    const probTarget = useSimStore.getState().proboscisExtend
+    proboscisLevel.current += (probTarget - proboscisLevel.current)
+      * (1 - Math.exp(-8 * dt))
+    if (proboscis.current) {
+      const k = proboscisLevel.current
+      proboscis.current.rotation.x = 0.7 - k * 0.55
+      proboscis.current.scale.set(1, 0.55 + k * 0.75, 1)
+    }
     // escape flash from motor state (read via getState: no re-render)
     const escape = useSimStore.getState().motor.escape
     flash.current = reducedMotion ? 0 : escapeFlashStep(flash.current, escape, dt)
@@ -258,8 +271,8 @@ export default function FlyModel() {
             <meshStandardMaterial color="#3a2c1c" roughness={0.85} />
           </mesh>)}
       </group>)}
-      {/* proboscis */}
-      <group position={[0, -0.07, -0.54]} rotation={[0.7, 0, 0]}>
+      {/* proboscis: extension driven by proboscis_extend command */}
+      <group ref={proboscis} position={[0, -0.07, -0.54]} rotation={[0.7, 0, 0]}>
         <mesh position={[0, -0.05, 0]}>
           <cylinderGeometry args={[0.020, 0.030, 0.11, 8]} />
           <meshStandardMaterial color="#7a5a36" roughness={0.7} />

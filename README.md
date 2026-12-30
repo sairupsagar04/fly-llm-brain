@@ -34,6 +34,38 @@ interprets the motor readout. No training — pre-defined synaptic weights only.
 > If Ollama is unreachable, a keyword/template fallback runs and is labelled
 > `keyword_fallback_not_llm` / `template_fallback_not_llm` in every output.
 
+## Giant-fiber experiment, validation, honesty (video features, 2026-12-30)
+
+Inspired by "I Simulated a Fly's Brain in C++" (youtu.be/f9WxXJ2Bw5A),
+implemented honestly at this sim's scale:
+
+- **Giant-fiber escape experiment** (panel + `flybrain/experiment.py`):
+  looming ramp speed sweep (2/4/8/16/32 ticks), paired intact vs
+  "cut giant fiber" trials (DNp01 readout zeroed; labelled interface
+  looming term unchanged, so the delta is connectome contribution
+  only), latency distribution (median/mean/sd/min/max, escape
+  probability), per-trial CSV export. Measured on MaleCNS
+  (6 trials/cell): median latency intact→cut 1→3, 2→4, 3→8, 4→15,
+  8→30 ticks by ramp; interface delta exactly 0.000; connectome
+  peak escape delta ≈ -0.570. Latency is 18 Hz sim ticks
+  (sim ms = ticks × 55.6), **not** biological ms. A live
+  "Cut giant fiber" toggle zeroes DNp01 in the running sim.
+- **Validation panel**: sim values beside published measured values
+  with DOI links — von Reyn et al. Nat Neurosci 2014
+  (doi:10.1038/nn.3741, GF 25-30 ms vs non-GF ~45 ms), Fotowat et al.
+  J Neurophysiol 2009 (doi:10.1152/jn.00073.2009, looming timing vs
+  angular size), Ache et al. Curr Biol 2019
+  (doi:10.1016/j.cub.2019.01.079, LPLC2 size / LC4 speed, landing
+  ~150 ms). Modelled-vs-measured labelled per row; no cherry-picking.
+- **"What I made up" panel**: real wiring vs hand-set interface
+  terms, decoder calibration, predicted transmitters, modelled
+  activity/taste/proboscis, world/body physics. The connectome does
+  not steer alone.
+- Sugar/bitter: bitter control, FEEDING state and proboscis
+  extension (visual now driven by `proboscis_extend` command) are
+  modelled interface terms — the extract has no gustatory neurons.
+
+
 ## Run
 ```bash
 ollama pull qwen2.5-coder:3b   # once; ollama serve running

@@ -5,6 +5,9 @@ import {
 } from '../../store/useSimStore'
 import { Bar, Button, Chip, Notice, Section, Segmented, Stat } from '../../ui/primitives'
 import { tokens } from '../../ui/tokens'
+import {
+  HONESTY_FALLBACK, VALIDATION_FALLBACK, experimentCsv, simValueForRow,
+} from '../../sim/experiment'
 
 function Sparkline({ history }: { history: number[] }) {
   if (history.length < 2) {
@@ -37,6 +40,20 @@ export default function BrainBoard() {
   const decoderCalibration = useSimStore(s => s.decoderCalibration)
   const commandComponents = useSimStore(s => s.commandComponents)
   const controlMode = useSimStore(s => s.controlMode)
+  const gfCut = useSimStore(s => s.gfCut)
+  const experiment = useSimStore(s => s.experiment)
+  const proboscisExtend = useSimStore(s => s.proboscisExtend)
+  const validation = health?.validation_panel ?? VALIDATION_FALLBACK
+  const honesty = health?.honesty ?? HONESTY_FALLBACK
+  const downloadCsv = () => {
+    if (!experiment.result) return
+    const blob = new Blob([experimentCsv(experiment.result)],
+      { type: 'text/csv' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url; a.download = 'giant-fiber-experiment.csv'; a.click()
+    URL.revokeObjectURL(url)
+  }
   const [scenario, setScenario] = useState('')
   // Pending elapsed timer: text swap only (reduced-motion safe),
   // tabular via .fineprint; hosted lane runs 15-32s.
@@ -178,10 +195,84 @@ export default function BrainBoard() {
           <Bar label="SWEET" v={sensory.taste_sweet ?? 0} color={tokens.amber} />
           <Bar label="BITTER" v={sensory.taste_bitter ?? 0} color={tokens.danger} />
           <Bar label="FEEDING" v={sensory.feeding ?? 0} color={tokens.amber} />
+          <Bar label="PROBOSCIS" v={proboscisExtend} color={tokens.amber} />
           <Bar label="LOOMING" v={sensory.looming} color={tokens.danger} />
           <Bar label="GROUND" v={sensory.ground} color={tokens.brown} />
           <Bar label="LIGHT" v={sensory.light} color={tokens.amber} />
         </div>
+      </Section>
+
+
+      <Section label="Giant fiber experiment" title="GIANT FIBER ESCAPE">
+        <p className="fineprint">
+          Looming speed sweep, intact vs “cut giant fiber” (DNp01 readout
+          zeroed; labelled interface term unchanged, so Δ = connectome
+          contribution only). Latency in 18 Hz sim ticks — not biological ms.
+        </p>
+        <div className="scenario-row">
+          <Button variant={gfCut ? 'danger' : 'default'} active={gfCut}
+            disabled={!live}
+            onClick={() => useSimStore.getState().toggleGfCut()}>
+            {gfCut ? 'GF CUT — restore' : 'Cut giant fiber'}
+          </Button>
+          <Button variant="primary" disabled={!live || experiment.status === 'running'}
+            loading={experiment.status === 'running'}
+            onClick={() => useSimStore.getState().runGfExperiment()}>
+            {experiment.status === 'running' ? 'Running…' : 'Run speed sweep'}
+          </Button>
+          <Button disabled={!experiment.result} onClick={downloadCsv}>
+            CSV export
+          </Button>
+        </div>
+        {experiment.status === 'error' && (
+          <Notice tone="error">Experiment failed ({experiment.error ?? 'unknown'}) — sim unaffected.</Notice>
+        )}
+        {experiment.result && (
+          <>
+            <ul className="event-log" style={{ marginTop: 8 }}>
+              {experiment.result.summary.map(row => (
+                <li key={row.ramp_ticks}>
+                  ramp {row.ramp_ticks}t ({row.approach}): intact{' '}
+                  {row.gf_intact.latency_ticks_median}t · cut{' '}
+                  {row.gf_cut.latency_ticks_median}t · Δ{' '}
+                  {row.delta.latency_ticks_median_cut_minus_intact}t · esc{' '}
+                  {Math.round((row.gf_intact.escape_probability ?? 0) * 100)}%/
+                  {Math.round((row.gf_cut.escape_probability ?? 0) * 100)}% ·
+                  conn {row.gf_intact.peak_escape_connectome_mean}→
+                  {row.gf_cut.peak_escape_connectome_mean} · iface{' '}
+                  {row.gf_intact.peak_escape_interface_mean} (unchanged)
+                </li>
+              ))}
+            </ul>
+            <p className="fineprint">{experiment.result.protocol}</p>
+          </>
+        )}
+      </Section>
+
+      <Section label="Validation panel" title="VALIDATION — MODELLED VS MEASURED">
+        <ul className="event-log">
+          {validation.map(row => (
+            <li key={row.measure}>
+              <b>{row.measure}</b><br />
+              measured: {row.published} ({row.source},{' '}
+              <a href={`https://doi.org/${row.doi}`} target="_blank" rel="noreferrer">
+                doi:{row.doi}</a>)<br />
+              {simValueForRow(row, experiment.result)}<br />
+              <span className="fineprint">{row.note}</span>
+            </li>
+          ))}
+        </ul>
+      </Section>
+
+      <Section label="What I made up" title="WHAT I MADE UP">
+        <p className="fineprint"><b>Real:</b></p>
+        <ul className="event-log">
+          {honesty.real.map((line, i) => <li key={'r' + i}>{line}</li>)}
+        </ul>
+        <p className="fineprint"><b>Made up / modelled:</b></p>
+        <ul className="event-log">
+          {honesty.made_up.map((line, i) => <li key={'m' + i}>{line}</li>)}
+        </ul>
       </Section>
 
       <Section title={<>LLM{llmModel ? ` (${llmProvider ?? 'llm'}:${llmModel})` : ''} · {llm.status}</>}>

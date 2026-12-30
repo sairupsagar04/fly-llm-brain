@@ -56,6 +56,8 @@ from .decoder import (EXCITATORY_GAIN, RATE_INHIBITORY_GAIN,
                       calibration_info, decode_calibrated, filter_info,
                       pathways_payload)
 from .brains import resolve_brain
+from .experiment import (VALIDATION_PANEL, gf_neuron_ids, honesty_info,
+                         run_giant_fiber_experiment)
 from .llm_provider import make_llm_client
 from .spiking import simulate_spiking
 from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
@@ -256,6 +258,11 @@ def health_payload(conn, client, llm_available, normalize="post",
                       else "connectome-only",
         "tick_hz": TICK_HZ,
         "modes": ["connectome_rate", "connectome_spiking"],
+        "giant_fiber": {"neurons": gf_neuron_ids(conn),
+                        "ablation": "set_gf_cut zeroes DNp01 readout; "
+                                    "interface term unchanged/labelled"},
+        "validation_panel": VALIDATION_PANEL,
+        "honesty": honesty_info(brain_source),
     }
 
 
@@ -306,6 +313,13 @@ class Session:
         # just state transitions (playtest Fix 1/4). Bounded at 50
         # so a long session cannot grow the payload without limit.
         self.events: deque = deque(maxlen=50)
+        # Giant-fiber ablation toggle (live) + experiment result.
+        # gf_cut zeroes the DNp01 readout before decoding; the
+        # labelled interface looming term is unchanged.
+        self.gf_cut = False
+        self.experiment: dict = {"status": "idle", "result": None,
+                                 "error": None}
+        self._experiment_task: asyncio.Task | None = None
 
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
@@ -434,6 +448,16 @@ class Session:
                     "set_mode",
                     f"mode request {mode} is browser-owned; "
                     f"backend stays {self.mode}")
+        elif t == "set_gf_cut":
+            self.gf_cut = bool(msg.get("cut", True))
+            self._log_event("set_gf_cut",
+                            "giant fiber CUT (DNp01 readout zeroed; "
+                            "interface term unchanged)"
+                            if self.gf_cut else
+                            "giant fiber restored (DNp01 intact)")
+        elif t == "run_gf_experiment":
+            self.trigger_gf_experiment(
+                trials_per_cell=msg.get("trials_per_cell", 6))
         elif t == "explain":
             # Explain NEVER injects: it explains the actual snapshot.
             self.trigger_llm("Explain the fly's current state.",
@@ -442,6 +466,48 @@ class Session:
             self.trigger_llm(str(msg.get("scenario", "")).strip()
                              or "Explain the fly's current state.",
                              kind="scenario")
+
+    def trigger_gf_experiment(self, trials_per_cell=6):
+        """Background speed-sweep experiment; never blocks ticks."""
+        if self._experiment_task and not self._experiment_task.done():
+            return
+        try:
+            trials = max(1, min(12, int(trials_per_cell)))
+        except (TypeError, ValueError):
+            trials = 6
+        self.experiment = {"status": "running", "result": None,
+                           "error": None, "trials_per_cell": trials}
+        self._log_event("gf_experiment",
+                        f"giant-fiber experiment started "
+                        f"({trials} trials/cell, intact vs cut)")
+        def run():
+            return run_giant_fiber_experiment(
+                self.conn, brain_source=self.brain_source,
+                trials_per_cell=trials)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            loop = None
+        if loop is None:  # tests / sync callers
+            try:
+                self.experiment = {"status": "done", "result": run(),
+                                   "error": None}
+            except Exception as exc:
+                self.experiment = {"status": "error", "result": None,
+                                   "error": exc.__class__.__name__}
+            return
+        async def _run():
+            try:
+                result = await asyncio.to_thread(run)
+                self.experiment = {"status": "done", "result": result,
+                                   "error": None}
+                self._log_event("gf_experiment",
+                                "giant-fiber experiment done "
+                                "(intact vs cut, CSV in panel)")
+            except Exception as exc:  # experiment never kills sim
+                self.experiment = {"status": "error", "result": None,
+                                   "error": exc.__class__.__name__}
+        self._experiment_task = asyncio.create_task(_run())
 
     def trigger_llm(self, scenario: str, kind: str = "scenario"):
         """Event-driven LLM: background task, never in the tick loop.
@@ -609,6 +675,11 @@ class Session:
         # command into connectome vs labelled interface components.
         motor_raw = sim.motor_readout(self.conn)
         motor_population = sim.motor_population_readout(self.conn)
+        if self.gf_cut:
+            # Ablation: DNp01 output zeroed pre-decoder. Interface
+            # terms in decode_calibrated are untouched, so the
+            # component split shows exactly what was removed.
+            motor_population = {**motor_population, "escape_jump": 0.0}
         motor_by_side = sim.motor_population_by_side(self.conn)
         self._last_motor = motor_raw
         commands_raw = decode_calibrated(
@@ -673,7 +744,10 @@ class Session:
                                  in motor_population.items()},
             "motor_population_by_side": {
                 k: round(v, 4) for k, v in motor_by_side.items()},
-            "command_components": commands_raw["components"],
+            "command_components": {**commands_raw["components"],
+                                   "gf_cut": self.gf_cut},
+            "gf_cut": self.gf_cut,
+            "experiment": self.experiment,
             "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
             "commands": {k: round(commands[k], 4) for k in
@@ -796,6 +870,8 @@ def create_app(connections=None, neurons=None, source_label=None,
             recv_task.cancel()
             if session._llm_task:
                 session._llm_task.cancel()
+            if session._experiment_task:
+                session._experiment_task.cancel()
     return app
 
 

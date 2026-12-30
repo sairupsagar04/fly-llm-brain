@@ -223,6 +223,11 @@ export function normalizePayload(v: unknown): TickPayload | null {
         : null,
     },
     training: p.training && typeof p.training === 'object' ? p.training : undefined,
+    gfCut: typeof p.gf_cut === 'boolean' ? p.gf_cut : undefined,
+    experiment: p.experiment && typeof p.experiment === 'object'
+      && ['idle', 'running', 'done', 'error'].includes(p.experiment.status)
+      ? p.experiment : undefined,
+    proboscisExtend: num(p.commands?.proboscis_extend),
     pathways,
     mode: (['connectome_rate', 'connectome_spiking', 'evolved_mlp', 'reflex_baseline']
       .includes(p.mode) ? p.mode : undefined) as ControlMode | undefined,
@@ -261,6 +266,10 @@ export function parseHealth(h: any): BackendHealth {
     decoder: pickDecoder(obj) ?? null,
     warnings: Array.isArray(obj.warnings)
       ? obj.warnings.filter((w: unknown) => typeof w === 'string') : [],
+    validation_panel: Array.isArray(obj.validation_panel)
+      ? obj.validation_panel : null,
+    honesty: obj.honesty && typeof obj.honesty === 'object'
+      ? obj.honesty : null,
   }
 }
 
