@@ -272,9 +272,72 @@ detail. Verify per-layer screenshots + fps budget.
 Phase 5 — graphics layers 5–10 (2 commits): sky/fog/env, shadows,
 particles, post chain + quality toggle. Verify fps on RTX 3050 (Arc),
 bundle delta reported.
-Phase 6 — bigger brain (optional, 1–2 commits): re-extract 4–6k
-neurons balanced L/R, provenance regenerated, sensitivity re-run.
-Needs feather download on Arc's laptop; licence/attribution unchanged.
+Phase 6 — bigger brain: MaleCNS feasibility spike (30 Dec 2026,
+plan only — NOT migrated). Reference: "I Simulated a Fly's Brain
+in C++" (youtu.be/f9WxXJ2Bw5A) — full MaleCNS, giant-fiber escape,
+Shiu et al. LIF, "what I made up" honesty section. Our decision:
+adopt MaleCNS as Phase 6 source, keep FlyWire live until extract
+passes sensitivity suite; do not claim migration before that.
+
+Data access (verified 30 Dec 2026): MaleCNS v1.0, released
+2026-06-08, CC BY 4.0 (vs FlyWire CC BY-NC — commercial use no
+longer blocked; attribution still required). Public GCS bucket,
+no auth: storage.googleapis.com/flyem-male-cns/v1.0/connectome-data/
+flat-connectome/ — annotations feather ~14 MB (211,577 rows,
+bodyId/type/superclass/somaSide), neurotransmitters ~43 MB
+(body, consensus_nt), weights 1.05 GB (25.6M edges, 166,700
+neurons) or traced-only ~500 MB. Optic columns xlsx ~0.1 MB
+(flyconnectome/2025malecns). neuPrint male-cns:v1.0 needs free
+account/token — bulk feather preferred, extract offline once,
+ship only sub-CSR + provenance.json (md5s), never raw feathers
+in repo (5 MB push ceiling; data-flywire today 1.5 MB total).
+
+Extract strategy (target 5k–20k, hostable): seed types DNp01
+(giant fiber, L/R), DNa steering pools, LPLC2 + LC4 looming
+visual projection neurons, Foma, sugar/bitter gustatory entry,
+plus all 1-hop partners of seeds, then 2-hop descending/motor
+until budget. Edge budget: current 1,447n/23,324e at 18 Hz
+Python; scale linearly — 10k n / ~250k e CSR float32 ≈ 2 MB
+weights + indices, sparse matvec ~0.25M MAC/tick trivial vs
+55 ms tick; 20k/600k still fine on Render free (512 MB) if
+activity vectors float32 and no pandas at runtime. Risks
+(orchestrator backend-lead review): optic-column duplication —
+keep full LPLC2/LC4 type pools with type tags, do not fake one
+column; DNp01 hub boundary asymmetry — pull all partners;
+transmitter sign from consensus_nt, label predicted-not-measured;
+male vs female dimorphism — label dataset sex in HUD/README.
+Gate: sensitivity suite (odor/vision/looming) must match or
+beat FlyWire table before default switch; FlyWire stays labelled
+fallback during transition.
+
+Giant-fiber escape experiment (existing looming stimulus):
+named experiment panel — looming disc approach speeds swept,
+measure stimulus→escape-command latency in ticks/ms, short-mode
+(GF intact) vs ablation toggle "cut giant fiber" (DNp01 output
+zeroed in connectome; interface term unchanged and labelled —
+ablation must show connectome contribution delta, not interface).
+Report escape probability + latency distribution over N trials,
+export CSV. Honesty: modelled activity, interface term labelled
+not-biology; latency is sim ticks, not biological ms, until
+tick duration is calibrated and stated.
+
+Validation panel (published values, cited in UI):
+- von Reyn et al., Nat Neurosci 2014 (doi:10.1038/nn.3741):
+  short-mode GF escape ~8 ms faster; GF jumps delay 25–30 ms,
+  non-GF ~45 ms; single GF spike triggers takeoff.
+- Fotowat et al., J Neurophysiol 2009 (doi:10.1152/jn.00073.2009):
+  looming-evoked jump timing vs angular size.
+- Ache et al., Curr Biol 2019: LPLC2/LC4 size/velocity encoding
+  into GF pathway; flying landing response ~150 ms delay.
+Panel shows sim value beside published value with source link,
+labelled modelled-vs-measured; no cherry-picked single number.
+
+Phase 6 sequence: (1) download traced-only feather + annotations
++ transmitters on Arc laptop/VM scratch (not repo), (2) extract
+script tools/extract_malecns.py + provenance, (3) sensitivity
+parity run, (4) GF experiment + ablation, (5) validation panel,
+(6) default switch only after parity. 3–5 commits over days,
+1–3/day ceiling respected.
 
 Risks/unknowns: Vercel live URL still unverified (backend is local-only
 by design — decide: local demo vs hosted backend; do not claim live);
