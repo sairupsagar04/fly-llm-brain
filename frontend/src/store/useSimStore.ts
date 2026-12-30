@@ -22,6 +22,11 @@ export interface LlmInfo {
   prompt_summary: string; sensory_injection: Record<string, number>
   interpreted_intent: string; active_neurons: string[]; reasoning: string
   latency_ms: number; provenance: string
+  /** Phase 3 grounding — optional, older backends omit. */
+  request_id?: number; kind?: string
+  pending_since_ms?: number | null
+  grounding?: { validated: boolean; rejected_numbers: string[]
+                snapshot_tick: number | null } | null
 }
 export interface PathwayNode { id: string; role: string; label: string; activation: number }
 export interface PathwayEdge {
@@ -289,9 +294,21 @@ export const useSimStore = create<SimStore>((set, get) => ({
     let events = changed
       ? appendEvent(s.events, {
           tick: p.tick, kind: 'state',
-          text: `t=${p.tick} | ${p.llm.prompt_summary} → ${p.state}`,
+          text: `t=${p.tick} | state → ${p.state}`,
         })
       : s.events
+    if (origin === 'backend') {
+      // Single-truth log: stale mock-start line dies on live connect.
+      events = events.filter(e => !e.text.includes('Outdoor mock simulation started'))
+      // LLM completion logged exactly once per request_id.
+      if (p.llm.status === 'ok' && p.llm.request_id != null &&
+          p.llm.request_id !== s.llm.request_id) {
+        events = appendEvent(events, {
+          tick: p.tick, kind: 'backend',
+          text: `t=${p.tick} | LLM ${p.llm.kind ?? 'explain'} #${p.llm.request_id} done (${p.llm.latency_ms}ms${p.llm.grounding?.validated ? ', grounded' : ''})`,
+        })
+      }
+    }
     if (origin === 'backend' && p.events?.length) {
       events = mergeBackendEvents(events, p.events)
     }
@@ -488,7 +505,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
     simRef.threatUntil = 0
     simRef.episodeTime = 0
     const { counts } = get()
-    set({ threatActive: false, threatPos: null })
+    set({ threatActive: false, threatPos: null, llm: { ...initialLlm, status: get().llm.status === 'offline' ? 'offline' : 'idle' } })
     get().logEvent(
       `reset fly (objects kept: ${counts.foods} foods, ${counts.obstacles} obstacles)`)
   },

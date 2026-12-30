@@ -256,3 +256,19 @@ describe('event helpers (pure)', () => {
     expect(merged[0].text).toContain('backend note')
   })
 })
+
+describe('Phase 3 LLM log single-truth', () => {
+  it('LLM completion logged once per request_id, mock line dropped', () => {
+    useSimStore.setState({ events: [{ tick: 0, text: 't=0 | Outdoor mock simulation started', kind: 'state' }] })
+    const llm = { status: 'ok' as const, prompt_summary: 'Explain', sensory_injection: {},
+      interpreted_intent: 'x', active_neurons: [], reasoning: 'x', latency_ms: 15000,
+      provenance: 'inferway:m', request_id: 7, kind: 'explain',
+      grounding: { validated: true, rejected_numbers: [], snapshot_tick: 500 } }
+    S().setTelemetry(payload({ llm }))
+    S().setTelemetry(payload({ llm, tick: 501 }))
+    const texts = S().events.map(e => e.text)
+    expect(texts.filter(t => t.includes('LLM explain #7'))).toHaveLength(1)
+    expect(texts.some(t => t.includes('Outdoor mock'))).toBe(false)
+    expect(texts.some(t => t.includes('Explain →'))).toBe(false)
+  })
+})

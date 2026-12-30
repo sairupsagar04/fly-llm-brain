@@ -1,5 +1,5 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   backendRef, isBrowserOwnedMode, useSimStore, type ControlMode,
 } from '../../store/useSimStore'
@@ -37,6 +37,20 @@ export default function BrainBoard() {
   const commandComponents = useSimStore(s => s.commandComponents)
   const controlMode = useSimStore(s => s.controlMode)
   const [scenario, setScenario] = useState('')
+  // Pending elapsed timer: text swap only (reduced-motion safe),
+  // tabular via .fineprint; hosted lane runs 15-32s.
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  const pending = llm.status === 'pending'
+  useEffect(() => {
+    if (!pending) return
+    const id = setInterval(() => setNowMs(Date.now()), 500)
+    return () => clearInterval(id)
+  }, [pending])
+  const pendingSecs = pending && llm.pending_since_ms
+    ? Math.max(0, Math.floor((nowMs - llm.pending_since_ms) / 1000)) : null
+  const llmProvider = health?.llm?.provider ?? health?.llm_provider ?? null
+  const llmModel = health?.llm?.model ?? health?.ollama.model ?? null
+  const stripMd = (s: string) => s.replace(/[*_`#>]+/g, '')
   const live = connection === 'connected' || connection === 'connectome-only'
   const connPill = connection === 'connected'
     ? { cls: 'is-live', label: 'LIVE CONNECTOME' }
@@ -59,9 +73,9 @@ export default function BrainBoard() {
           <span className="status-pills">
             <span className={`status-pill ${connPill.cls}`}>{connPill.label}</span>
             <span className={`status-pill ${llm.status === 'ok' ? 'is-live' : ''}`}>
-              {health?.llm_provider === 'inferway'
+              {llmProvider === 'inferway'
                 ? 'LLM INFERWAY FREE LANE'
-                : health?.llm_provider === 'ollama'
+                : llmProvider === 'ollama'
                   ? 'LLM LOCAL OLLAMA'
                   : 'LLM OFFLINE'} · {llm.status.toUpperCase()}
             </span>
@@ -173,16 +187,13 @@ export default function BrainBoard() {
         </div>
       </Section>
 
-      <Section title={<>LLM {llm.status === 'ok'
-        ? `(${health?.llm_provider ?? 'ollama'}:${health?.ollama.model ?? 'unknown'}${health?.ollama.host ? ` @ ${health.ollama.host}` : ''})`
-        : health?.llm_provider === 'inferway'
-          ? '(Inferway free lane — not connected)'
-          : health?.llm_provider === 'ollama'
-            ? '(local Ollama — not connected)' : ''}</>}>
+      <Section title={<>LLM{llmModel ? ` (${llmProvider ?? 'llm'}:${llmModel})` : ''} · {llm.status}</>}>
         {llm.status === 'offline' ? (
           <Notice>LLM offline — connectome running directly</Notice>
         ) : llm.status === 'pending' ? (
-          <p className="llm-prompt">LLM thinking (async, sim continues)…</p>
+          <p className="llm-prompt">LLM {llm.kind ?? 'explain'} thinking
+            {pendingSecs != null ? ` · ${pendingSecs}s elapsed` : ''}
+            {' '}(async, sim continues; hosted lane can take 15–32s)…</p>
         ) : llm.status === 'ok' ? (
           <>
             <p className="llm-prompt">
@@ -196,8 +207,9 @@ export default function BrainBoard() {
                 <Chip dark>{llm.active_neurons.join(' · ')}</Chip>
               )}
             </div>
-            <p className="llm-intent">{llm.interpreted_intent}</p>
-            <p className="fineprint">latency {llm.latency_ms}ms · {llm.provenance}</p>
+            <p className="llm-intent">{stripMd(llm.interpreted_intent)}</p>
+            <p className="fineprint">latency {llm.latency_ms}ms · {llm.provenance}
+              {llm.grounding ? ` · grounded: ${llm.grounding.validated ? 'validated' : 'LLM rejected, template used'} (snapshot tick ${llm.grounding.snapshot_tick ?? '—'})` : ''}</p>
           </>
         ) : (
           <p className="fineprint">
@@ -209,11 +221,11 @@ export default function BrainBoard() {
             placeholder="Scenario for LLM…"
             aria-label="Scenario for LLM"
             className="field" />
-          <Button variant="primary" disabled={!live}
+          <Button variant="primary" disabled={!live || pending}
             onClick={() => backendRef.send?.({ type: 'run_scenario', scenario })}>
             Run
           </Button>
-          <Button disabled={!live}
+          <Button disabled={!live || pending}
             onClick={() => backendRef.send?.({ type: 'explain' })}>
             Explain state
           </Button>

@@ -87,6 +87,13 @@ cd frontend && npm install && npm run dev   # VITE_API_URL defaults to :8000
 - LLM is async/event-driven only (scenario, Explain, major transition),
   in a background task; the tick loop never waits on Ollama. Offline =
   "LLM offline — connectome running directly", no fabricated reasoning.
+- Phase 3 grounding: Explain never injects sensory channels; it cites
+  an exact snapshot (8 panel sensors, commands, connectome-vs-interface
+  components, mode, tick, state). Scenario injection is validated and
+  labelled injected-not-sensed. LLM text citing any number absent from
+  the snapshot is rejected (one retry, then a labelled template built
+  from the snapshot). Requests carry monotonic ids, pending shows
+  elapsed seconds, completion logs once per request.
 - Control modes in the UI: Connectome (Rate), Connectome (Spiking),
   Evolved MLP (policy only, no reflexes), Reflex Baseline (rules only).
   Source: Auto / Live backend / Browser fallback, with WS exponential

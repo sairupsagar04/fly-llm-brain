@@ -57,7 +57,7 @@ from .decoder import (EXCITATORY_GAIN, RATE_INHIBITORY_GAIN,
                       pathways_payload)
 from .llm_provider import make_llm_client
 from .spiking import simulate_spiking
-from .translator import ReadoutTranslator, ScenarioTranslator
+from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
 from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
                     COLLISION_IMPULSE_MAX, COLLISION_IMPULSE_TAU_S,
                     PLACED_OBSTACLE_DIMS, Food, Obstacle, World,
@@ -256,9 +256,14 @@ class Session:
                     "prompt_summary": "", "sensory_injection": {},
                     "interpreted_intent": "", "active_neurons": [],
                     "reasoning": "", "latency_ms": 0,
-                    "provenance": "none"}
+                    "provenance": "none", "request_id": 0,
+                    "kind": "idle", "pending_since_ms": None,
+                    "grounding": None}
         self._llm_task: asyncio.Task | None = None
         self._last_llm_at = 0.0
+        self._llm_request_id = 0
+        self._last_snapshot: dict = {}
+        self._last_auto_transition: tuple | None = None
         self._prev_state = "CRUISING"
         self.scenario_channels: dict = {}
         # Bounded server event log (placements / mode / clear /
@@ -390,55 +395,83 @@ class Session:
                     "set_mode",
                     f"mode request {mode} is browser-owned; "
                     f"backend stays {self.mode}")
-        elif t in ("run_scenario", "explain"):
+        elif t == "explain":
+            # Explain NEVER injects: it explains the actual snapshot.
+            self.trigger_llm("Explain the fly's current state.",
+                             kind="explain")
+        elif t == "run_scenario":
             self.trigger_llm(str(msg.get("scenario", "")).strip()
-                             or "Explain the fly's current state.")
+                             or "Explain the fly's current state.",
+                             kind="scenario")
 
-    def trigger_llm(self, scenario: str):
-        """Event-driven LLM: background task, never in the tick loop."""
+    def trigger_llm(self, scenario: str, kind: str = "scenario"):
+        """Event-driven LLM: background task, never in the tick loop.
+
+        One request at a time (pending guard = dedupe: auto-Explain
+        previously logged 3x for 1 click); every request gets a
+        monotonic request_id the UI logs exactly once.
+        """
         if self.client is None:
             self.llm = {**self.llm, "status": "offline"}
             return
         if self._llm_task and not self._llm_task.done():
-            return  # one at a time; bounded, no pile-up
+            return
         self._last_llm_at = time.monotonic()
+        self._llm_request_id += 1
+        rid = self._llm_request_id
+        snapshot = dict(self._last_snapshot)
         self.llm = {**self.llm, "status": "pending",
-                    "prompt_summary": scenario}
-        self._llm_task = asyncio.create_task(self._run_llm(scenario))
+                    "prompt_summary": scenario, "request_id": rid,
+                    "kind": kind,
+                    "pending_since_ms": int(time.time() * 1000),
+                    "grounding": None}
+        self._log_event("llm", f"LLM {kind} #{rid} started "
+                               f"(snapshot tick {snapshot.get('tick')})")
+        self._llm_task = asyncio.create_task(
+            self._run_llm(scenario, kind, rid, snapshot))
 
-    async def _run_llm(self, scenario: str):
+    async def _run_llm(self, scenario: str, kind: str, rid: int,
+                       snapshot: dict):
         started = time.monotonic()
         try:
-            reading = await asyncio.to_thread(
-                ScenarioTranslator(self.client).translate, scenario)
-            # scenario sensory bias rides the next ticks (decays in tick())
-            self.scenario_channels = {
-                "vision_center": reading.modalities.get("vision", 0.0),
-                "looming": reading.modalities.get("vision", 0.0) * 0.8,
-                "odor_left": reading.modalities.get("olfaction", 0.0),
-                "odor_right": reading.modalities.get("olfaction", 0.0),
-                "gustatory": reading.modalities.get("gustatory", 0.0),
-                "mechanosensory": reading.modalities.get("mechanosensory", 0.0),
-            }
-            sensory_now = sense(self.world)
-            text, prov = await asyncio.to_thread(
-                ReadoutTranslator(self.client).translate,
-                scenario, reading.modalities, self._last_motor)
+            injection = {}
+            reading_prov = "none_explain_no_injection"
+            if kind == "scenario":
+                reading = await asyncio.to_thread(
+                    ScenarioTranslator(self.client).translate, scenario)
+                injection = {k: round(v, 3) for k, v in
+                             reading.modalities.items() if v > 0}
+                reading_prov = reading.provenance
+                # Validated injection rides next ticks (decays).
+                self.scenario_channels = {
+                    "vision_center": reading.modalities.get("vision", 0.0),
+                    "looming": reading.modalities.get("vision", 0.0) * 0.8,
+                    "odor_left": reading.modalities.get("olfaction", 0.0),
+                    "odor_right": reading.modalities.get("olfaction", 0.0),
+                    "gustatory": reading.modalities.get("gustatory", 0.0),
+                    "mechanosensory": reading.modalities.get(
+                        "mechanosensory", 0.0),
+                }
+            text, prov, grounding = await asyncio.to_thread(
+                ReadoutTranslator(self.client).translate_grounded,
+                snapshot, kind, injection, scenario)
             offline = prov.endswith("_not_llm") and \
-                reading.provenance.endswith("_not_llm")
+                reading_prov.endswith("_not_llm")
             self.llm = {
                 "status": "offline" if offline else "ok",
                 "prompt_summary": scenario,
-                "sensory_injection": {k: round(v, 3) for k, v in
-                                      reading.modalities.items() if v > 0},
+                "sensory_injection": injection,
                 "interpreted_intent": text,
                 "active_neurons": self.llm.get("active_neurons", []),
                 "reasoning": text,
                 "latency_ms": int((time.monotonic() - started) * 1000),
-                "provenance": f"{reading.provenance} / {prov}",
+                "provenance": f"{reading_prov} / {prov}",
+                "request_id": rid, "kind": kind,
+                "pending_since_ms": None, "grounding": grounding,
             }
         except Exception as exc:  # LLM failure never kills the sim
             self.llm = {**self.llm, "status": "offline",
+                        "pending_since_ms": None,
                         "provenance": f"error:{exc.__class__.__name__}"}
 
     _last_motor: dict = {}
@@ -528,12 +561,27 @@ class Session:
             state = step_body(w, commands, sensory, dt)
         else:
             state = w.state
-        if (self._prev_state, state) in MAJOR_TRANSITIONS and \
+        transition = (self._prev_state, state)
+        if transition in MAJOR_TRANSITIONS and \
+                transition != self._last_auto_transition and \
                 time.monotonic() - self._last_llm_at > 20:
-            self.trigger_llm(f"State changed {self._prev_state} -> {state}; "
-                             f"looming={sensory['looming']:.2f}")
+            self._last_auto_transition = transition
+            self.trigger_llm(
+                f"State changed {self._prev_state} -> {state}",
+                kind="explain")
         self._prev_state = state
         pathways = pathways_payload(self.conn, sim)
+        # Exact snapshot Explain cites (Phase 3 grounding): the same
+        # 8 panel sensors + commands + components the UI shows.
+        self._last_snapshot = {
+            "tick": w.tick, "state": state, "mode": self.mode,
+            "sensory": {k: round(float(sensory.get(k, 0.0)), 4)
+                        for k in PANEL_SENSORS},
+            "commands": {k: round(commands[k], 4) for k in
+                         ("turn", "thrust_signed", "escape", "climb")},
+            "components": commands_raw["components"],
+            "counts": w.object_counts(),
+        }
         self.llm = {**self.llm,
                     "active_neurons": pathways["top_motor_chain"]}
         self.seq += 1
