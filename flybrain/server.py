@@ -81,6 +81,7 @@ _LAST_LLM_FALLBACK: dict = {"reason": None, "at_unix": None}
 # the first click usually hits the cache. First-ever run on Render
 # free CPU took ~81 s with progress shown (2026-12-30).
 _GF_RESULT_CACHE: dict = {}
+_GF_INFLIGHT: dict = {}  # (brain,trials) -> {"done":int,"total":int}
 # Persistent-state step budgets per tick. Rate: 4 steps x 18 Hz = 72
 # integration steps/s carried across ticks (was 12 steps from a=0 every
 # tick); steady state is the same fixed point, reached by integration.
@@ -482,6 +483,38 @@ class Session:
         except (TypeError, ValueError):
             trials = 6
         cached = _GF_RESULT_CACHE.get((self.brain_source, trials))
+        inflight = _GF_INFLIGHT.get((self.brain_source, trials))
+        if cached is None and inflight is not None:
+            # Join the startup precompute instead of starting a
+            # second competing sweep (double work on shared CPU).
+            self.experiment = {"status": "running", "result": None,
+                               "error": None,
+                               "progress": dict(inflight)}
+            async def _join():
+                while True:
+                    await asyncio.sleep(0.5)
+                    result = _GF_RESULT_CACHE.get(
+                        (self.brain_source, trials))
+                    if result is not None:
+                        self.experiment = {
+                            "status": "done", "result": result,
+                            "error": None,
+                            "progress": {"done": 5 * 2 * trials,
+                                         "total": 5 * 2 * trials}}
+                        return
+                    cur = _GF_INFLIGHT.get((self.brain_source, trials))
+                    if cur is None:
+                        self.experiment = {
+                            "status": "error", "result": None,
+                            "error": "precompute_failed"}
+                        return
+                    self.experiment = {**self.experiment,
+                                       "progress": dict(cur)}
+            try:
+                self._experiment_task = asyncio.create_task(_join())
+            except RuntimeError:
+                pass
+            return
         if cached is not None:
             self.experiment = {"status": "done", "result": cached,
                                "error": None,
@@ -498,7 +531,11 @@ class Session:
         self._log_event("gf_experiment",
                         f"giant-fiber experiment started "
                         f"({trials} trials/cell, intact vs cut)")
+        _GF_INFLIGHT[(self.brain_source, trials)] = {
+            "done": 0, "total": 5 * 2 * trials}
         def _progress(done, total):
+            _GF_INFLIGHT[(self.brain_source, trials)] = {
+                "done": done, "total": total}
             if self.experiment.get("status") == "running":
                 self.experiment = {**self.experiment,
                                    "progress": {"done": done,
@@ -515,9 +552,11 @@ class Session:
             try:
                 result = run()
                 _GF_RESULT_CACHE[(self.brain_source, trials)] = result
+                _GF_INFLIGHT.pop((self.brain_source, trials), None)
                 self.experiment = {"status": "done", "result": result,
                                    "error": None}
             except Exception as exc:
+                _GF_INFLIGHT.pop((self.brain_source, trials), None)
                 self.experiment = {"status": "error", "result": None,
                                    "error": exc.__class__.__name__}
             return
@@ -525,12 +564,14 @@ class Session:
             try:
                 result = await asyncio.to_thread(run)
                 _GF_RESULT_CACHE[(self.brain_source, trials)] = result
+                _GF_INFLIGHT.pop((self.brain_source, trials), None)
                 self.experiment = {"status": "done", "result": result,
                                    "error": None}
                 self._log_event("gf_experiment",
                                 "giant-fiber experiment done "
                                 "(intact vs cut, CSV in panel)")
             except Exception as exc:  # experiment never kills sim
+                _GF_INFLIGHT.pop((self.brain_source, trials), None)
                 self.experiment = {"status": "error", "result": None,
                                    "error": exc.__class__.__name__}
         self._experiment_task = asyncio.create_task(_run())
@@ -861,13 +902,21 @@ def create_app(connections=None, neurons=None, source_label=None,
     resume_state: dict = {"world": None, "mode": None, "seq": 0,
                           "gf_cut": False, "at": 0.0}
     def _precompute_gf():
+        key = (spec["brain_source"], 6)
+        if key in _GF_RESULT_CACHE or key in _GF_INFLIGHT:
+            return
+        _GF_INFLIGHT[key] = {"done": 0, "total": 60}
         try:
             result = run_giant_fiber_experiment(
                 conn, brain_source=spec["brain_source"],
-                trials_per_cell=6)
-            _GF_RESULT_CACHE[(spec["brain_source"], 6)] = result
+                trials_per_cell=6,
+                progress=lambda d, tot: _GF_INFLIGHT.__setitem__(
+                    key, {"done": d, "total": tot}))
+            _GF_RESULT_CACHE[key] = result
         except Exception:
             pass  # on-demand run remains available
+        finally:
+            _GF_INFLIGHT.pop(key, None)
     import threading as _threading
     _threading.Thread(target=_precompute_gf, daemon=True,
                       name="gf-precompute").start()
