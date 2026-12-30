@@ -13,6 +13,8 @@ import {
 export { isBrowserOwnedMode }
 import { PoseBuffer, ServerClockMapper, quatFromPose, type PoseSampleMode, type Quat } from '../sim/poseBuffer'
 import type { GfExperimentState, HonestyInfo, ValidationRow } from '../sim/experiment'
+import { IDLE_MISSION, type MissionId, type MissionState } from '../sim/mission'
+export type { MissionId, MissionState }
 export type { GfExperimentState, HonestyInfo, ValidationRow }
 
 export type { ControlMode, FlightState, Food, Motor, Obstacle, Sensory, Vec3 }
@@ -81,6 +83,7 @@ export interface TickPayload {
   sensory: Sensory; motor: Motor; state: FlightState; llm: LlmInfo
   training?: TrainingInfo
   gfCut?: boolean
+  mission?: MissionState
   experiment?: GfExperimentState
   proboscisExtend?: number
   pathways?: Pathways
@@ -440,6 +443,9 @@ interface SimStore {
   gfCut: boolean
   experiment: GfExperimentState
   proboscisExtend: number
+  mission: MissionState
+  startMission: (m: MissionId | 'demo') => void
+  stopMission: () => void
   toggleGfCut: () => void
   runGfExperiment: () => void
   decoder: Record<string, number> | null
@@ -501,6 +507,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   lightOn: true, threatActive: false, placement: 'none', showRays: true,
   gfCut: false, experiment: { status: 'idle', result: null, error: null },
   proboscisExtend: 0,
+  mission: IDLE_MISSION,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
@@ -547,6 +554,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
         || (p.experiment.progress?.done ?? -1)
            !== (cur.experiment.progress?.done ?? -1))) ||
       (p.gfCut != null && p.gfCut !== cur.gfCut) ||
+      (p.mission != null && (p.mission.phase !== cur.mission.phase
+        || p.mission.stage !== cur.mission.stage
+        || p.mission.mission !== cur.mission.mission)) ||
       // Pill truth: a non-offline payload while the connection pill
       // sits degraded must publish now, not at the next 10 Hz slot.
       (origin === 'backend' && cur.connection === 'connectome-only' &&
@@ -582,6 +592,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       gfCut: p.gfCut ?? s.gfCut,
       experiment: sameExperiment(s.experiment, p.experiment),
       proboscisExtend: p.proboscisExtend ?? s.proboscisExtend,
+      mission: p.mission ?? s.mission,
       connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
@@ -878,6 +889,22 @@ export const useSimStore = create<SimStore>((set, get) => ({
       progress: { done: 0, total: 60 } } })
     get().logEvent('giant-fiber experiment started (intact vs cut)')
   },
+  startMission: (mission) => {
+    // Backend owns mission state/scoring; local click only sends
+    // the mutation. In browser fallback there is no mission engine,
+    // and the HUD says so instead of faking one locally.
+    sendMut({ type: 'start_mission', mission })
+    placementGhostRef.point = null
+    set({ placement: 'none', paused: false })
+    get().logEvent(mission === 'demo'
+      ? 'auto-demo started (forage → escape → choice → obstacle)'
+      : `mission started: ${mission}`)
+  },
+  stopMission: () => {
+    sendMut({ type: 'stop_mission' })
+    set({ mission: IDLE_MISSION })
+    get().logEvent('mission stopped')
+  },
   togglePause: () => {
     const paused = !get().paused
     sendMut({ type: 'pause', paused })
@@ -934,6 +961,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       stableState: { shown: 'CRUISING', candidate: 'CRUISING', count: 0 },
       sensory: st.sensory, motor: st.motor,
       threatActive: false, threatPos: null, placement: 'none',
+      mission: IDLE_MISSION,
       llm: { ...initialLlm,
         status: pre.llm.status === 'offline' ? 'offline' : 'idle' },
     })

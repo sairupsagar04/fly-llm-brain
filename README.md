@@ -66,6 +66,36 @@ implemented honestly at this sim's scale:
   modelled interface terms — the extract has no gustatory neurons.
 
 
+## Mission Mode (visible stimulus -> decision -> outcome, 2026-12-30)
+
+Free-roam read as "a random fly roaming": the pipeline worked but
+no viewer could see a decision. Mission Mode (`flybrain/missions.py`,
+HUD top-left) sets a stimulus and scores the outcome server-side
+from world ground truth + the same sensory/commands the payload
+reports. Steering is unchanged -- sense -> connectome -> decoder
+(connectome + labelled interface term). Failure (timeout, bitter
+choice, missed gate) is shown with its measured reason; nothing
+scripts success.
+
+- **Forage**: sugar odor plume; find it, land, feed (proboscis).
+  Headless MaleCNS run: landed/feeding 11.9 s.
+- **Escape trial**: looming threat twice, giant fiber intact then
+  cut (DNp01 zeroed, interface unchanged). Measured latency
+  intact 1 tick vs cut 5 ticks; user's gf toggle restored after.
+- **Sugar vs bitter**: two plumes, valence on taste (modelled
+  gustatory -- no gustatory neurons in the extract). Landed on
+  sugar 9.4 s; Explain fires on the decision snapshot.
+- **Obstacle course**: 3 gates + rocks, sugar lure beyond, path
+  trace + collision count. All gates 5.8 s, 0 contacts.
+- **Auto-demo**: sequences all four with banners and a results
+  list (~45 s), for viewers/placement demos.
+
+Mutations: `start_mission` {mission: forage|escape|choice|
+obstacle|demo}, `stop_mission`. Mission state rides every tick
+payload (`mission`) and /health lists definitions. Browser
+fallback has no mission engine and the HUD says so.
+
+
 ## Run
 ```bash
 ollama pull qwen2.5-coder:3b   # once; ollama serve running

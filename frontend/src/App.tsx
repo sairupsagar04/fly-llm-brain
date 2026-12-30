@@ -2,6 +2,7 @@ import { Suspense, lazy, useEffect, useRef } from 'react'
 const FlyEnvironment = lazy(() => import('./components/scene/FlyEnvironment'))
 import BrainBoard from './components/panel/BrainBoard'
 import TacticalToolbar from './components/hud/TacticalToolbar'
+import MissionHud from './components/hud/MissionHud'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import {
@@ -123,6 +124,7 @@ export default function App() {
             </span>
           )}
         </div>
+        <MissionHud />
         <DevMeter />
         <TacticalToolbar />
       </section>

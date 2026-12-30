@@ -108,6 +108,61 @@ body {
   font-family: var(--mono); font-size: 14px; color: var(--muted); background: #10181c;
 }
 
+/* ---------- mission mode HUD (objective/timer/outcome) ---------- */
+.mission-hud {
+  left: 18px; top: 64px; z-index: 22; width: min(360px, calc(100% - 36px));
+  padding: 9px 11px 10px; pointer-events: auto;
+}
+.mission-head { display: flex; align-items: center; gap: 8px; }
+.mission-kicker { font-weight: 800; letter-spacing: .16em; color: var(--accent); }
+.mission-kicker::before { content: "◎ "; }
+.mission-demo-tag {
+  font-size: 9px; font-weight: 800; letter-spacing: .1em;
+  border: 1px solid var(--amber); color: var(--amber); padding: 2px 5px;
+}
+.mission-head .btn { margin-left: auto; min-height: 24px; padding: 3px 8px; }
+.mission-buttons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.mission-buttons .btn { min-height: 28px; padding: 5px 8px; }
+.mission-note { color: var(--muted); font-size: 10px; line-height: 1.45; margin: 7px 0 0; }
+.mission-title-row {
+  display: flex; justify-content: space-between; align-items: baseline;
+  gap: 8px; margin-top: 9px; border-top: 1px solid var(--line); padding-top: 8px;
+}
+.mission-title { font-weight: 800; letter-spacing: .12em; font-size: 13px; }
+.mission-score { font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 700; white-space: nowrap; }
+.mission-objective { margin: 5px 0 0; line-height: 1.45; color: var(--ink); }
+.mission-timer {
+  height: 6px; margin-top: 8px; border: 1px solid var(--line);
+  background: var(--surface2); overflow: hidden;
+}
+.mission-timer span {
+  display: block; height: 100%; background: var(--meadow);
+  transition: width 200ms linear;
+}
+.mission-stage { margin: 7px 0 0; font-weight: 800; color: var(--amber); letter-spacing: .02em; }
+.mission-metrics { margin: 4px 0 0; font-variant-numeric: tabular-nums; color: var(--ink); line-height: 1.5; }
+.mission-banner {
+  margin-top: 9px; padding: 8px 10px; clip-path: var(--chamfer-sm);
+  display: flex; flex-direction: column; gap: 3px; line-height: 1.45;
+  border: 1px solid var(--line-bright);
+}
+.mission-banner strong { letter-spacing: .14em; font-size: 13px; }
+.mission-banner.is-success, .mission-banner.is-complete {
+  background: color-mix(in srgb, var(--meadow) 22%, var(--surface));
+  border-color: var(--meadow); color: var(--ink);
+}
+.mission-banner.is-success strong, .mission-banner.is-complete strong { color: var(--meadow); }
+.mission-banner.is-failed {
+  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
+  border-color: var(--danger); color: var(--ink);
+}
+.mission-banner.is-failed strong { color: var(--coral); }
+.mission-banner.is-between { border-color: var(--amber); }
+.mission-banner.is-between strong { color: var(--amber); }
+.mission-results { list-style: none; margin: 8px 0 0; padding: 0; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.mission-results .is-pass { color: var(--meadow); }
+.mission-results .is-fail { color: var(--coral); }
+
 /* ---------- bottom-centre tactical strip ---------- */
 .tactical-strip {
   position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%);
@@ -295,6 +350,7 @@ body {
   .rail { flex: 1; min-width: 0; min-height: 0; }
   .ledger { border-left: 0; border-top: 1px solid var(--line-bright); }
   .title-plate { left: 10px; top: 10px; }
+  .mission-hud { left: 10px; top: 52px; width: min(330px, calc(100% - 20px)); }
   .tactical-strip { left: 8px; right: 8px; bottom: 8px; transform: none; max-width: none; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .tactical-strip::-webkit-scrollbar { display: none; }
   .btn { min-height: 38px; padding: 8px 10px; }

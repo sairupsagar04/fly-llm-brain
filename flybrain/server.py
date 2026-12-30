@@ -59,6 +59,7 @@ from .brains import resolve_brain
 from .experiment import (VALIDATION_PANEL, gf_neuron_ids, honesty_info,
                          run_giant_fiber_experiment)
 from .llm_provider import make_llm_client
+from .missions import MissionRunner, missions_info
 from .spiking import simulate_spiking
 from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
 from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
@@ -270,6 +271,7 @@ def health_payload(conn, client, llm_available, normalize="post",
                                     "interface term unchanged/labelled"},
         "validation_panel": VALIDATION_PANEL,
         "honesty": honesty_info(brain_source),
+        "missions": missions_info(),
     }
 
 
@@ -327,6 +329,11 @@ class Session:
         self.experiment: dict = {"status": "idle", "result": None,
                                  "error": None}
         self._experiment_task: asyncio.Task | None = None
+        # Mission Mode: server-owned stimulus->decision->outcome
+        # scoring (flybrain/missions.py). _gf_cut_before_mission
+        # restores the user's ablation toggle after escape trials.
+        self.mission = MissionRunner()
+        self._gf_cut_before_mission: bool | None = None
 
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
@@ -431,6 +438,10 @@ class Session:
             self.world = World.fresh()
             self.world.obstacles, self.world.foods, self.world.light_on = keep
             self.scenario_channels = {}
+            self.mission.stop()
+            if self._gf_cut_before_mission is not None:
+                self.gf_cut = self._gf_cut_before_mission
+                self._gf_cut_before_mission = None
             self._reset_brain_state()  # seq intentionally keeps counting
             self._log_event("reset",
                             "fly reset (placed objects kept; "
@@ -465,6 +476,31 @@ class Session:
         elif t == "run_gf_experiment":
             self.trigger_gf_experiment(
                 trials_per_cell=msg.get("trials_per_cell", 6))
+        elif t == "start_mission":
+            mid = str(msg.get("mission", ""))
+            world = self.mission.start(mid)
+            if world is None:
+                self._log_event("mission",
+                                f"unknown mission {mid!r} ignored")
+            else:
+                if self._gf_cut_before_mission is None:
+                    self._gf_cut_before_mission = self.gf_cut
+                self.world = world
+                self.scenario_channels = {}
+                self.paused = False
+                self._reset_brain_state()
+                if self.mission.desired_gf_cut is not None:
+                    self.gf_cut = self.mission.desired_gf_cut
+                self._log_event(
+                    "mission",
+                    f"mission started: {mid} -- stimulus set, "
+                    f"pipeline flies, outcome scored honestly")
+        elif t == "stop_mission":
+            self.mission.stop()
+            if self._gf_cut_before_mission is not None:
+                self.gf_cut = self._gf_cut_before_mission
+                self._gf_cut_before_mission = None
+            self._log_event("mission", "mission stopped")
         elif t == "explain":
             # Explain NEVER injects: it explains the actual snapshot.
             self.trigger_llm("Explain the fly's current state.",
@@ -759,6 +795,33 @@ class Session:
             state = step_body(w, commands, sensory, dt)
         else:
             state = w.state
+        # Mission scoring from the same sensory/commands/state the
+        # payload reports. A replacement world = demo next mission
+        # or escape trial 2 setup; adopt + reset brain like a reset.
+        if not self.paused:
+            replacement = self.mission.update(
+                w, sensory, commands, state, dt)
+            if self.mission.desired_gf_cut is not None:
+                self.gf_cut = self.mission.desired_gf_cut
+            elif self._gf_cut_before_mission is not None and \
+                    self.mission.phase in ("success", "failed",
+                                           "complete", "idle"):
+                self.gf_cut = self._gf_cut_before_mission
+                self._gf_cut_before_mission = None
+            if replacement is not None:
+                self.world = replacement
+                w = replacement
+                self.scenario_channels = {}
+                self._reset_brain_state()
+                self._log_event(
+                    "mission",
+                    f"mission stage: {self.mission.stage}")
+            if self.mission.just_finished == "choice":
+                # Explain why, grounded in the decision snapshot.
+                self.trigger_llm(
+                    "Explain why the fly chose as it did in the "
+                    "sugar vs bitter choice test.",
+                    kind="explain")
         transition = (self._prev_state, state)
         if transition in MAJOR_TRANSITIONS and \
                 transition != self._last_auto_transition and \
@@ -814,6 +877,7 @@ class Session:
             "command_components": {**commands_raw["components"],
                                    "gf_cut": self.gf_cut},
             "gf_cut": self.gf_cut,
+            "mission": self.mission.payload(),
             "experiment": self.experiment,
             "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
@@ -900,7 +964,7 @@ def create_app(connections=None, neurons=None, source_label=None,
     # connecting inside that window inherits the previous world;
     # concurrent sessions are unaffected (last disconnect wins).
     resume_state: dict = {"world": None, "mode": None, "seq": 0,
-                          "gf_cut": False, "at": 0.0}
+                          "gf_cut": False, "at": 0.0, "mission": None}
     def _precompute_gf():
         key = (spec["brain_source"], 6)
         if key in _GF_RESULT_CACHE or key in _GF_INFLIGHT:
@@ -942,6 +1006,8 @@ def create_app(connections=None, neurons=None, source_label=None,
             session.mode = resume_state["mode"] or session.mode
             session.seq = resume_state["seq"]
             session.gf_cut = resume_state["gf_cut"]
+            if resume_state.get("mission") is not None:
+                session.mission = resume_state["mission"]
             resume_state["world"] = None
 
         async def receiver():
@@ -971,6 +1037,7 @@ def create_app(connections=None, neurons=None, source_label=None,
         finally:
             resume_state.update(world=session.world, mode=session.mode,
                                 seq=session.seq, gf_cut=session.gf_cut,
+                                mission=session.mission,
                                 at=time.monotonic())
             recv_task.cancel()
             if session._llm_task:

@@ -3,6 +3,7 @@ import type {
   SimEvent, SourceMode, TickPayload, WorldCounts,
 } from '../store/useSimStore'
 import type { Food, Obstacle, ObstacleKind, Vec3 } from '../sim/engine'
+import { parseMission } from '../sim/mission'
 
 // Hosted path: set VITE_API_BASE_URL=https://<render-host> and
 // VITE_WS_BASE_URL=wss://<render-host> in Vercel env. Legacy
@@ -237,6 +238,7 @@ export function normalizePayload(v: unknown): TickPayload | null {
     },
     training: p.training && typeof p.training === 'object' ? p.training : undefined,
     gfCut: typeof p.gf_cut === 'boolean' ? p.gf_cut : undefined,
+    mission: parseMission(p.mission),
     experiment: p.experiment && typeof p.experiment === 'object'
       && ['idle', 'running', 'done', 'error'].includes(p.experiment.status)
       ? p.experiment : undefined,

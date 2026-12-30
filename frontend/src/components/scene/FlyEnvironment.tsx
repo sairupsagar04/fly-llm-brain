@@ -1038,6 +1038,83 @@ function AdaptiveQuality({ onTier }: { onTier: (dpr: number) => void }) {
   return null
 }
 
+/**
+ * Mission markers: target rings/pillars, obstacle gates and the
+ * flown path trace, all from the backend mission payload. Pure
+ * rendering of scored ground truth -- markers never steer the fly.
+ * Sugar = amber, bitter = coral, gate passed = meadow green,
+ * next gate = accent, trace = accent line at flight height.
+ */
+function MissionMarkers() {
+  const mission = useSimStore(s => s.mission)
+  const traceGeo = useMemo(() => {
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position',
+      new THREE.BufferAttribute(new Float32Array(400 * 3), 3))
+    g.setDrawRange(0, 0)
+    return g
+  }, [])
+  const traceLine = useMemo(() => new THREE.Line(
+    traceGeo,
+    new THREE.LineBasicMaterial({ color: '#35c4dc', transparent: true,
+      opacity: 0.65, depthWrite: false })), [traceGeo])
+  useEffect(() => {
+    const attr = traceGeo.attributes.position as THREE.BufferAttribute
+    const pts = mission.trace.slice(-400)
+    pts.forEach((pt, i) => attr.setXYZ(i, pt[0], pt[1], pt[2]))
+    traceGeo.setDrawRange(0, pts.length)
+    attr.needsUpdate = true
+    traceGeo.computeBoundingSphere()
+  }, [mission.trace, traceGeo])
+  if (mission.phase === 'idle') return null
+  const nextGate = mission.gates.findIndex(g => !g.passed)
+  return (
+    <group>
+      {mission.targets.map((t, i) => {
+        const color = t.kind === 'bitter' ? '#f0766b' : '#e8a33d'
+        const gy = terrainHeight(t.pos[0], t.pos[2])
+        return (
+          <group key={i} position={[t.pos[0], gy, t.pos[2]]}>
+            <mesh position={[0, 0.04, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+              <ringGeometry args={[0.55, 0.72, 40]} />
+              <meshBasicMaterial color={color} transparent opacity={0.9}
+                side={THREE.DoubleSide} depthWrite={false} />
+            </mesh>
+            <mesh position={[0, 1.5, 0]}>
+              <cylinderGeometry args={[0.05, 0.05, 3, 8]} />
+              <meshBasicMaterial color={color} transparent opacity={0.35}
+                depthWrite={false} />
+            </mesh>
+          </group>
+        )
+      })}
+      {mission.gates.map((g, i) => {
+        const gy = terrainHeight(g.x, g.z)
+        const color = g.passed ? '#4cc38a'
+          : i === nextGate ? '#35c4dc' : '#7d97a8'
+        return (
+          <group key={i} position={[g.x, gy, g.z]}>
+            <mesh position={[0, 1.35, 0]}>
+              <torusGeometry args={[g.radius, 0.045, 10, 44]} />
+              <meshBasicMaterial color={color} transparent
+                opacity={g.passed ? 0.55 : 0.95} depthWrite={false} />
+            </mesh>
+            {[-1, 1].map(side => (
+              <mesh key={side}
+                position={[side * g.radius, 0.65, 0]}>
+                <cylinderGeometry args={[0.04, 0.04, 1.3, 8]} />
+                <meshBasicMaterial color={color} transparent
+                  opacity={0.8} depthWrite={false} />
+              </mesh>
+            ))}
+          </group>
+        )
+      })}
+      {mission.trace.length > 1 && <primitive object={traceLine} />}
+    </group>
+  )
+}
+
 export default function FlyEnvironment() {
   const [dpr, setDpr] = useState<number>(DPR_TIERS[DPR_TIERS.length - 1])
   const obstacles = useSimStore(s => s.obstacles)
@@ -1062,6 +1139,7 @@ export default function FlyEnvironment() {
       {obstacles.map((o, i) => <ObstacleMesh key={`${o.id}-${i}`} o={o} />)}
       {foods.map((f, i) => <FoodMesh key={`${f.id}-${i}`} id={f.id} pos={f.pos} />)}
       {threatActive && <ThreatMesh />}
+      <MissionMarkers />
       <FlyModel />
       <Sightlines />
       <MockEngine />
