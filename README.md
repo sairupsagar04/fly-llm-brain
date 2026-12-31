@@ -8,7 +8,7 @@ vs hand-set interface term**, so you can see exactly how much of
 each decision the graph actually made. An LLM translates scenarios
 to sensory channels and explains readouts; it never steers.
 
-![Animated top-down trace generated from the simulation (not a screen recording)](docs/demo-generated-from-sim.gif)
+![Animated top-down trace generated from the simulation (not a screen recording)](docs/demo-placeholder.svg)
 
 *Generated-from-sim animation, labelled as such: rendered headlessly
 with PIL from a real MaleCNS session trace (fly path + sugar +
