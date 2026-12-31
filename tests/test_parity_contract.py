@@ -151,8 +151,8 @@ class ParityContract(unittest.TestCase):
         self.assertIn("'food' | 'bitter' | 'threat' | 'obstacle'",
                       self.causality_ts)
         self.assertEqual(list(self.missions_py["MISSION_IDS"]),
-                         ["forage", "escape", "choice", "obstacle"])
-        self.assertIn("'forage' | 'escape' | 'choice' | 'obstacle'",
+                         ["forage", "escape", "choice", "obstacle", "conflict", "chase"])
+        self.assertIn("'forage' | 'escape' | 'choice' | 'obstacle' | 'conflict' | 'chase'",
                       self.mission_ts)
 
     def test_learning_constants_match(self):

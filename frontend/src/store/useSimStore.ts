@@ -20,10 +20,23 @@ import {
 } from '../sim/causality'
 import { IDLE_LEARNING, type LearningState } from '../sim/learning'
 import {
-  CHALLENGES, neuronIdForWire,
-  type ChallengeId, type GraphNode, type NeuronInspect, type ShuffleBench,
+  BUILD_VERSION, CHALLENGES, buildShareUrl, neuronIdForWire,
+  type ChallengeId, type EngineSelection, type GraphNode,
+  type NeuronInspect, type ShareState, type ShuffleBench,
 } from '../sim/lab'
-export type { ChallengeId, GraphNode, NeuronInspect, ShuffleBench }
+export type {
+  ChallengeId, EngineSelection, GraphNode, NeuronInspect, ShuffleBench,
+}
+import {
+  benchCompare, inspectLocalNeuron, resolveNeuronIds, workerLiveRef,
+  type WorkerStatus,
+} from '../sim/connectome/client'
+import type { BenchResultRow } from '../sim/connectome/protocol'
+import type { ShuffleReport } from '../sim/connectome/rateSim'
+import type {
+  ChallengeMetrics, ClientChallengeId,
+} from '../sim/connectome/world'
+export type { BenchResultRow, ShuffleReport, WorkerStatus }
 export type { LearningState }
 export type { CausalityTrace, TrialKind, TrialState }
 export type { GfExperimentState, HonestyInfo, ValidationRow }
@@ -77,6 +90,62 @@ export interface BackendHealth {
 }
 export type SourceMode = 'auto' | 'live' | 'mock'
 export type ConnectionState = 'mock' | 'connected' | 'connecting' | 'connectome-only'
+/** Which engine is actually steering right now. 'worker' = the
+ *  MaleCNS rate connectome in a browser Web Worker; 'backend' =
+ *  Python server; 'reflex' = local reflex/MLP fallback (labelled,
+ *  never dressed as connectome). */
+export type EngineSource = 'worker' | 'backend' | 'reflex'
+export interface WorkerInfo {
+  neurons: number; edges: number; hash: string; loadMs: number
+  label: string; subtitle: string
+}
+export interface ClientChallengeState {
+  id: ClientChallengeId; seed: number; runId: number
+  phase: 'running' | 'success' | 'failed'
+  elapsedS: number; timeoutS: number
+  metrics: ChallengeMetrics | null; reason: string; pure: boolean
+}
+export interface CompareState {
+  status: 'idle' | 'running' | 'done' | 'error'
+  challenge: ClientChallengeId | null; seed: number | null
+  rows: BenchResultRow[]; progress: string; error: string
+}
+
+/**
+ * Engine arbitration. The fly must move on open: reflex fallback
+ * steers immediately, the worker connectome takes over when its
+ * pack loads, and a live backend takes over in auto mode. An
+ * explicit worker/reflex choice is never overridden by the
+ * backend waking up. Spiking mode is backend-only (the worker is
+ * the rate model), so it never silently runs rate under a spiking
+ * label.
+ */
+export function deriveEngineSource(s: {
+  engineSelection: EngineSelection
+  controlMode: ControlMode
+  connection: ConnectionState
+  workerStatus: WorkerStatus
+}): EngineSource {
+  const backendLive = s.connection === 'connected' ||
+    s.connection === 'connectome-only'
+  const workerReady = s.workerStatus === 'ready' &&
+    s.controlMode === 'connectome_rate'
+  if (isBrowserOwnedMode(s.controlMode)) return 'reflex'
+  switch (s.engineSelection) {
+    case 'reflex': return 'reflex'
+    case 'worker': return workerReady ? 'worker' : 'reflex'
+    case 'backend':
+      return backendLive ? 'backend' : workerReady ? 'worker' : 'reflex'
+    case 'auto':
+      return backendLive ? 'backend' : workerReady ? 'worker' : 'reflex'
+  }
+}
+export const isLocalDriving = (s: { engineSource: EngineSource }) =>
+  s.engineSource !== 'backend'
+
+/** One-shot flags the local engine driver (FlyEnvironment)
+ *  consumes: brain/world reset after Reset or an engine switch. */
+export const localDriverFlags = { resetBrain: true, resetWorld: true }
 export interface TrainingInfo {
   enabled: boolean; speed: 1 | 5 | 20; episode: number; generation: number
   reward: number; bestFitness: number; meanFitness: number; successRate: number
@@ -111,6 +180,7 @@ export interface TickPayload {
   motor_raw?: Record<string, number>
   world?: {
     obstacles: Obstacle[]; foods: Food[]; threat: Vec3 | null
+    movingDot?: Vec3 | null
     light_on: boolean; counts?: WorldCounts
   }
 }
@@ -262,6 +332,7 @@ export interface DerivedPills {
 }
 export function derivePills(
   connection: ConnectionState, llm: LlmInfo, health: BackendHealth | null,
+  engineSource?: EngineSource, workerStatus?: WorkerStatus,
 ): DerivedPills {
   const healthAvailable = !!(health?.llm?.available ?? health?.ollama.available)
   const live = connection === 'connected' || connection === 'connectome-only'
@@ -277,13 +348,22 @@ export function derivePills(
   // that is an idle lane awaiting an event, not an offline one.
   const statusLabel = llm.status === 'offline' && llmAvailable
     ? 'IDLE' : llm.status.toUpperCase()
-  const conn = !live
-    ? connection === 'connecting'
-      ? { connCls: 'is-reconnecting', connLabel: 'RECONNECTING' }
-      : { connCls: 'is-mock', connLabel: 'MOCK / BROWSER MLP' }
-    : llmAvailable
-      ? { connCls: 'is-live', connLabel: 'LIVE CONNECTOME' }
-      : { connCls: 'is-connectome', connLabel: 'CONNECTOME-ONLY' }
+  const conn = engineSource === 'worker'
+    ? { connCls: 'is-connectome',
+        connLabel: 'CONNECTOME (browser worker)' }
+    : engineSource === 'reflex' && workerStatus === 'loading'
+      ? { connCls: 'is-mock',
+          connLabel: 'REFLEX FALLBACK · worker loading' }
+      : engineSource === 'reflex'
+        ? { connCls: 'is-mock', connLabel: 'REFLEX FALLBACK' }
+        : !live
+          ? connection === 'connecting'
+            ? { connCls: 'is-reconnecting', connLabel: 'RECONNECTING' }
+            : { connCls: 'is-mock', connLabel: 'REFLEX FALLBACK' }
+          : llmAvailable
+            ? { connCls: 'is-live', connLabel: 'BACKEND CONNECTOME' }
+            : { connCls: 'is-connectome',
+                connLabel: 'BACKEND · CONNECTOME-ONLY' }
   return {
     ...conn, llmAvailable,
     llmCls: llm.status === 'ok' ? 'is-live'
@@ -405,6 +485,10 @@ export const visualPoseRef = {
  */
 export const placementGhostRef: { point: Vec3 | null } = { point: null }
 
+/** Chase-dot position at frame rate (backend payload or worker
+ *  driver writes it; DotMesh reads it — never React state). */
+export const movingDotRef: { pos: Vec3 | null } = { pos: null }
+
 export const trainingRef: TrainingInfo = {
   enabled: false, speed: 1, episode: 1, generation: 0,
   reward: 0, bestFitness: 0, meanFitness: 0, successRate: 0, history: [],
@@ -482,10 +566,33 @@ interface SimStore {
   toggleSilenceNeuron: (id: string) => void
   challenge: ChallengeId | null
   replaySeed: number | null
-  /** Shared-link challenge waiting for the live backend. */
+  /** Shared-link challenge waiting for an engine that can run it. */
   pendingChallenge: { id: ChallengeId; seed: number | null } | null
   setReplay: (seed: number | null, scenario: ChallengeId | null) => void
+  /** Apply a full share link (seed/scenario/brain/mode/engine/
+   *  pure/shuffle/data-hash) parsed by decodeShareParams. */
+  applyShare: (share: ShareState) => void
   startChallenge: (id: ChallengeId, seed?: number | null) => void
+  /** Browser-worker connectome engine. */
+  engineSelection: EngineSelection
+  engineSource: EngineSource
+  workerStatus: WorkerStatus
+  workerError: string | null
+  workerInfo: WorkerInfo | null
+  setEngineSelection: (e: EngineSelection) => void
+  setWorkerStatus: (status: WorkerStatus, error: string | null) => void
+  /** One-seed sign-preserving shuffle control (worker wiring). */
+  shuffleSeed: number | null
+  shuffleReport: ShuffleReport | null
+  setShuffleSeed: (seed: number | null) => void
+  setShuffleReport: (r: ShuffleReport | null) => void
+  clientChallenge: ClientChallengeState | null
+  setClientChallenge: (c: ClientChallengeState | null) => void
+  compare: CompareState
+  runCompare: (id: ClientChallengeId, seed: number) => void
+  /** Share-link data hash vs loaded pack mismatch warning. */
+  shareDataWarning: string | null
+  shareDataHash: string | null
   /** Fly moving on open: unpause locally + tell the backend. */
   ensureRunning: () => void
   /** Armed viewer trial: next scene click places this stimulus
@@ -546,6 +653,14 @@ const initialFoods = defaultFoods()
 
 let lastTelemetryPublishMs = 0
 
+/** Merge a patch and re-derive which engine is steering. */
+function enginePatch(
+  s: SimStore, patch: Partial<SimStore>,
+): Partial<SimStore> {
+  const next = { ...s, ...patch }
+  return { ...patch, engineSource: deriveEngineSource(next) }
+}
+
 export const useSimStore = create<SimStore>((set, get) => ({
   tick: 0, seq: null, state: 'CRUISING',
   stableState: { shown: 'CRUISING', candidate: 'CRUISING', count: 0 },
@@ -571,6 +686,20 @@ export const useSimStore = create<SimStore>((set, get) => ({
   challenge: null,
   replaySeed: null,
   pendingChallenge: null,
+  engineSelection: 'auto',
+  engineSource: 'reflex',
+  workerStatus: 'off',
+  workerError: null,
+  workerInfo: null,
+  shuffleSeed: null,
+  shuffleReport: null,
+  clientChallenge: null,
+  compare: {
+    status: 'idle', challenge: null, seed: null, rows: [],
+    progress: '', error: '',
+  },
+  shareDataWarning: null,
+  shareDataHash: null,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
@@ -594,7 +723,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   setTelemetry: (p, origin = 'backend') => {
     if (origin === 'backend') {
       if (!acceptBackendPayload(p)) return // stale pre-reset tick
-      if (!isBrowserOwnedMode(get().controlMode)) {
+      if (!isLocalDriving(get())) {
         // Tick regression = backend restart / mode re-init: re-anchor
         // instead of stamping user lines at a previous run's tick.
         latestBackendTick = p.tick < latestBackendTick - 25
@@ -609,7 +738,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       // Local-engine payloads already arrive at 10 Hz (MockEngine)
       // and are the steering truth in browser-owned modes: a backend
       // meta publish must not throttle the local tick behind it.
-      (origin === 'local' && isBrowserOwnedMode(cur.controlMode)) ||
+      (origin === 'local' && isLocalDriving(cur)) ||
       p.state === 'EVADING' || p.state === 'LANDED' ||
       p.llm.status !== cur.llm.status ||
       p.llm.request_id !== cur.llm.request_id ||
@@ -678,7 +807,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // flatline under a backend that is not driving them. LLM info is
     // backend-owned even here, or the pill freezes at whatever the
     // local engine last fabricated ('offline').
-    if (origin === 'backend' && isBrowserOwnedMode(s.controlMode)) {
+    if (origin === 'backend' && isLocalDriving(s)) {
       return { ...meta, llm: p.llm }
     }
     // Dedupe state chatter only: flapping AVOIDING↔FORAGING used to
@@ -720,6 +849,10 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // expected post-mutation counts, or the window expires.
     const worldStale = !!p.world && origin === 'backend' &&
       reconcileWorldEcho(counts, !!p.world.threat, nowMs) === 'stale'
+    if (p.world && !worldStale &&
+        (origin === 'local' || !isLocalDriving(s))) {
+      movingDotRef.pos = p.world.movingDot ?? null
+    }
     // LLM truth ownership: backend payloads own it; local-engine
     // payloads only own it when no backend link is live (their
     // hardcoded 'offline' must not flap the pill in browser-owned
@@ -758,9 +891,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
     if (connection === 'connectome-only' &&
         (s.llm.status !== 'offline' ||
          s.health?.llm?.available || s.health?.ollama.available)) {
-      return { connection: 'connected' as ConnectionState }
+      return enginePatch(s, { connection: 'connected' as ConnectionState })
     }
-    return { connection }
+    return enginePatch(s, { connection })
   }),
   setSource: (source) => {
     if (source === get().source) return
@@ -780,7 +913,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
     // connection carry over untouched, and the next tick publishes
     // immediately so mode/tick/pills re-sync without a 10 Hz wait.
     lastTelemetryPublishMs = 0
-    set({ controlMode, placement: 'none' })
+    localDriverFlags.resetBrain = true
+    set(st => enginePatch(st, { controlMode, placement: 'none' }))
     get().logEvent(
       `mode ${prev} → ${controlMode}` +
       (isBrowserOwnedMode(controlMode) ? ' (browser-owned, local engine steering)' : ''))
@@ -1056,6 +1190,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
   },
   togglePureConnectome: () => {
     const value = !get().pureConnectome
+    // Keep a connected backend in sync even while the worker is
+    // steering, so switching engines never flips the mode silently.
     sendMut({ type: 'set_pure_connectome', value })
     set({ pureConnectome: value })
     get().logEvent(value
@@ -1063,6 +1199,32 @@ export const useSimStore = create<SimStore>((set, get) => ({
       : 'pure connectome off — interface term restored')
   },
   inspectNeuron: (node) => {
+    const silenced = !!get().silencedNeurons[node.id]
+    if (get().engineSource !== 'backend' && workerLiveRef.pack) {
+      // Local inspect from the shipped pack + live activations.
+      const local = inspectLocalNeuron(node.id, silenced)
+      if (local) {
+        set({ selectedNeuron: node, neuronInspect: local,
+              inspectPending: false })
+        return
+      }
+      const ids = resolveNeuronIds(node.id)
+      if (ids.length > 0) {
+        const pool = workerLiveRef.lastResult?.pools[node.id]
+        set({
+          selectedNeuron: node, inspectPending: false,
+          neuronInspect: {
+            id: node.id, label: node.label, type: node.column,
+            role: node.column,
+            activity: pool?.mean ?? node.activation,
+            silenced, inputs: [], outputs: [],
+            note: `pool of ${ids.length} extract neurons ` +
+              '(browser worker) — silence applies to the whole pool',
+          },
+        })
+        return
+      }
+    }
     sendMut({ type: 'inspect_neuron', id: neuronIdForWire(node.id) })
     set({ selectedNeuron: node, inspectPending: true,
           neuronInspect: get().neuronInspect?.id === node.id
@@ -1083,38 +1245,191 @@ export const useSimStore = create<SimStore>((set, get) => ({
     const silenced = !get().silencedNeurons[id]
     sendMut({ type: 'silence_neuron', id: neuronIdForWire(id), silenced })
     set(s => ({ silencedNeurons: { ...s.silencedNeurons, [id]: silenced } }))
-    get().logEvent(silenced ? `silenced neuron ${id}` : `unsilenced neuron ${id}`)
-    // Re-inspect so type/activity/inputs reflect the silenced state.
+    const expanded = resolveNeuronIds(id)
+    get().logEvent(silenced
+      ? `silenced ${id}${expanded.length > 1
+          ? ` (${expanded.length} neurons, graph-level)` : ''}`
+      : `unsilenced ${id}`)
     const node = get().selectedNeuron
     if (node && node.id === id) get().inspectNeuron(node)
+  },
+  setEngineSelection: (engineSelection) => {
+    const prev = get()
+    if (engineSelection === prev.engineSelection &&
+        engineSelection !== 'worker') return
+    // The worker is the rate model: selecting it while in spiking
+    // or a browser-owned mode switches to connectome_rate openly.
+    const controlMode = engineSelection === 'worker'
+      ? 'connectome_rate' as ControlMode : prev.controlMode
+    if (controlMode !== prev.controlMode) {
+      sendMut({ type: 'set_mode', mode: controlMode })
+    }
+    poseBuffer.clear()
+    localDriverFlags.resetBrain = true
+    localDriverFlags.resetWorld = true
+    set(st => enginePatch(st, { engineSelection, controlMode }))
+    get().logEvent(
+      `engine → ${engineSelection} (steering: ${get().engineSource})`)
+  },
+  setWorkerStatus: (workerStatus, workerError) => {
+    const prev = get()
+    const manifest = workerLiveRef.manifest
+    const workerInfo = manifest ? {
+      neurons: manifest.neurons, edges: manifest.edges,
+      hash: manifest.sha256.slice(0, 12),
+      loadMs: Math.round(workerLiveRef.loadMs ?? 0),
+      label: manifest.label, subtitle: manifest.subtitle,
+    } : prev.workerInfo
+    set(st => enginePatch(st, { workerStatus, workerError, workerInfo }))
+    const next = get()
+    if (workerStatus === 'ready' && prev.workerStatus !== 'ready' &&
+        manifest) {
+      get().logEvent(
+        `browser worker connectome ready: ${manifest.neurons} neurons / ` +
+        `${manifest.edges} edges (${manifest.subtitle}), ` +
+        `pack sha256 ${manifest.sha256.slice(0, 12)}…`)
+      // Share-link data hash check against the loaded pack.
+      const pendingHash = get().shareDataHash
+      if (pendingHash &&
+          !manifest.sha256.startsWith(pendingHash)) {
+        set({ shareDataWarning:
+          `share link data hash ${pendingHash}… does not match the ` +
+          `loaded pack ${manifest.sha256.slice(0, 12)}… — replay ` +
+          'wiring differs from the sender' })
+      }
+    }
+    if (workerStatus === 'error' && prev.workerStatus !== 'error') {
+      get().logEvent(
+        `browser worker unavailable (${workerError ?? 'unknown'}) — ` +
+        'reflex fallback steering, labelled')
+    }
+    if (next.engineSource !== prev.engineSource) {
+      localDriverFlags.resetBrain = true
+      localDriverFlags.resetWorld = true
+      get().logEvent(`steering engine → ${next.engineSource}`)
+    }
+  },
+  setShuffleSeed: (shuffleSeed) => {
+    set({ shuffleSeed, shuffleReport: null })
+    localDriverFlags.resetBrain = true
+    get().logEvent(shuffleSeed === null
+      ? 'shuffle control off — real wiring restored'
+      : `shuffle control ON (seed ${shuffleSeed}, sign-preserving ` +
+        'endpoint permutation) — applying in worker')
+  },
+  setShuffleReport: (shuffleReport) => set({ shuffleReport }),
+  setClientChallenge: (clientChallenge) => set({ clientChallenge }),
+  runCompare: (id, seed) => {
+    if (get().compare.status === 'running') return
+    set({ compare: {
+      status: 'running', challenge: id, seed, rows: [],
+      progress: 'loading bench worker…', error: '',
+    } })
+    get().logEvent(
+      `pure vs interface comparison started: ${id} (seed ${seed})`)
+    benchCompare(id, seed, get().obstacles, (pure, elapsedS, timeoutS) => {
+      set(st => ({ compare: { ...st.compare,
+        progress: `${pure ? 'pure connectome' : 'with interface'}: ` +
+          `${elapsedS.toFixed(0)}/${timeoutS.toFixed(0)}s simulated` } }))
+    }).then(rows => {
+      set(st => ({ compare: { ...st.compare, status: 'done',
+        rows, progress: '' } }))
+      const line = rows.map(r =>
+        `${r.pure ? 'pure' : 'interface'}: ` +
+        `${r.success ? 'SUCCESS' : 'fail'}`).join(' · ')
+      get().logEvent(`pure vs interface (${id} seed ${seed}): ${line}`)
+    }).catch((err: unknown) => {
+      set(st => ({ compare: { ...st.compare, status: 'error',
+        progress: '',
+        error: err instanceof Error ? err.message : String(err) } }))
+    })
   },
   setReplay: (seed, scenario) => set({
     replaySeed: seed,
     challenge: scenario ?? get().challenge,
     pendingChallenge: scenario ? { id: scenario, seed } : null,
   }),
+  applyShare: (share) => {
+    const patch: Partial<SimStore> = {}
+    if (share.seed !== null) patch.replaySeed = share.seed
+    if (share.scenario) {
+      patch.challenge = share.scenario
+      patch.pendingChallenge = { id: share.scenario, seed: share.seed }
+    }
+    if (share.engine) patch.engineSelection = share.engine
+    if (share.mode === 'connectome_rate' ||
+        share.mode === 'connectome_spiking' ||
+        share.mode === 'evolved_mlp' ||
+        share.mode === 'reflex_baseline') {
+      patch.controlMode = share.mode
+    }
+    if (share.pure !== null) patch.pureConnectome = share.pure
+    if (share.shuffleSeed !== null) patch.shuffleSeed = share.shuffleSeed
+    if (share.brain && share.brain !== 'malecns') {
+      patch.shareDataWarning =
+        `share link brain "${share.brain}" — this build ships the ` +
+        'MaleCNS extract in the browser worker; backend brain may differ'
+    }
+    set(st => enginePatch(st, patch))
+    if (share.dataHash) {
+      set({ shareDataHash: share.dataHash })
+      const manifest = workerLiveRef.manifest
+      if (manifest && !manifest.sha256.startsWith(share.dataHash)) {
+        set({ shareDataWarning:
+          `share link data hash ${share.dataHash}… does not match ` +
+          `the loaded pack ${manifest.sha256.slice(0, 12)}… — ` +
+          'replay wiring differs from the sender' })
+      }
+    }
+    if (share.pure !== null) {
+      sendMut({ type: 'set_pure_connectome', value: share.pure })
+    }
+    localDriverFlags.resetBrain = true
+    localDriverFlags.resetWorld = true
+  },
   startChallenge: (id, seed) => {
     const def = CHALLENGES.find(c => c.id === id)
     if (!def) return
     const useSeed = seed ?? get().replaySeed
       ?? Math.floor(Math.random() * 1_000_000)
+    const backendLive = get().connection === 'connected' ||
+      get().connection === 'connectome-only'
+    const clientRun = !backendLive ||
+      get().engineSource === 'worker' ||
+      get().engineSelection === 'worker'
     set({ challenge: id, replaySeed: useSeed, pendingChallenge: null })
-    // Reflect seed+scenario in the URL so the address bar itself is
-    // the shareable replay link (no reload).
+    // Address bar = shareable replay link (seed/scenario/brain/
+    // mode/engine/pure/shuffle/data-hash/build), no reload.
     if (typeof window !== 'undefined') {
-      const url = new URL(window.location.href)
-      url.searchParams.set('seed', String(useSeed))
-      url.searchParams.set('scenario', id)
-      window.history.replaceState(null, '', url.toString())
+      const st = get()
+      window.history.replaceState(null, '', buildShareUrl(
+        window.location.href, useSeed, id, {
+          brain: 'malecns', mode: st.controlMode,
+          engine: st.engineSelection, pure: st.pureConnectome,
+          shuffleSeed: st.shuffleSeed,
+          dataHash: st.workerInfo?.hash ?? null,
+          version: BUILD_VERSION,
+        }))
     }
     get().ensureRunning()
-    get().startMission(def.mission, useSeed)
-    if (id === 'conflict') {
-      // Food choice + threat: spawn the looming threat over the
-      // choice mission (existing spawn_threat control).
-      get().triggerThreat()
+    if (clientRun) {
+      // Browser-worker challenge: seeded stimulus + measured
+      // outcome in the local driver (same scoring as the bench).
+      set({ clientChallenge: {
+        id, seed: useSeed, runId: Date.now(), phase: 'running',
+        elapsedS: 0, timeoutS: 0, metrics: null, reason: '',
+        pure: get().pureConnectome,
+      } })
+      localDriverFlags.resetBrain = true
+      get().logEvent(
+        `challenge started: ${def.label} (seed ${useSeed}, ` +
+        'browser-worker connectome)')
+      return
     }
-    get().logEvent(`challenge started: ${def.label} (seed ${useSeed})`)
+    set({ clientChallenge: null })
+    get().startMission(def.mission, useSeed)
+    get().logEvent(
+      `challenge started: ${def.label} (seed ${useSeed}, backend)`)
   },
   ensureRunning: () => {
     if (get().paused) set({ paused: false })
@@ -1137,14 +1452,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
     serverClock.reset()
     simRef.sim = createSim(11 + Math.floor(Math.random() * 1000))
     simRef.threatUntil = 0
+    localDriverFlags.resetBrain = true
+    localDriverFlags.resetWorld = true
     simRef.episodeTime = 0
     placementGhostRef.point = null
     pendingWorld = null
     // Arm the stale-tick guard only when a backend is driving;
     // in mock/browser-owned mode the local reset is already truth.
-    const backendDriving =
-      (pre.connection === 'connected' || pre.connection === 'connectome-only') &&
-      !isBrowserOwnedMode(pre.controlMode)
+    const backendDriving = pre.engineSource === 'backend'
     resetGuard = backendDriving
       ? { preTick: Math.max(pre.tick, latestBackendTick), preSeq: pre.seq,
           expiresAtMs: performance.now() + RESET_GUARD_MS }
@@ -1212,9 +1527,11 @@ export const useSimStore = create<SimStore>((set, get) => ({
 export function currentThreatPos(): Vec3 | null {
   const s = useSimStore.getState()
   if (!s.threatActive) return null
-  const backendDriving =
-    (s.connection === 'connected' || s.connection === 'connectome-only') &&
-    !isBrowserOwnedMode(s.controlMode)
-  if (backendDriving) return s.threatPos ?? simRef.threatPos
-  return simRef.threatFrom
+  if (s.engineSource === 'backend') {
+    return s.threatPos ?? simRef.threatPos
+  }
+  // Worker world threat is mirrored into threatPos by the driver;
+  // reflex swoop position is the sensed point there.
+  return s.engineSource === 'worker'
+    ? (s.threatPos ?? simRef.threatFrom) : simRef.threatFrom
 }

@@ -4,13 +4,13 @@
  * sets a stimulus and scores the outcome -- steering stays the
  * sense->connectome->decoder pipeline, failure is shown honestly. */
 
-export type MissionId = 'forage' | 'escape' | 'choice' | 'obstacle'
+export type MissionId = 'forage' | 'escape' | 'choice' | 'obstacle' | 'conflict' | 'chase'
 export type MissionPhase =
   | 'idle' | 'running' | 'success' | 'failed' | 'between' | 'complete'
 
 export interface MissionTarget {
   pos: [number, number, number]
-  kind: 'sugar' | 'bitter'
+  kind: 'sugar' | 'bitter' | 'threat' | 'dot'
   label: string
 }
 export interface MissionGate {
@@ -53,7 +53,7 @@ export const IDLE_MISSION: MissionState = {
 const PHASES: MissionPhase[] = [
   'idle', 'running', 'success', 'failed', 'between', 'complete',
 ]
-const IDS: MissionId[] = ['forage', 'escape', 'choice', 'obstacle']
+const IDS: MissionId[] = ['forage', 'escape', 'choice', 'obstacle', 'conflict', 'chase']
 
 const num = (x: unknown, d = 0): number =>
   (typeof x === 'number' && Number.isFinite(x) ? x : d)
@@ -86,7 +86,8 @@ export function parseMission(v: unknown): MissionState | undefined {
           const pos = vec(t?.pos)
           return pos ? [{
             pos,
-            kind: t.kind === 'bitter' ? 'bitter' as const : 'sugar' as const,
+            kind: (['bitter', 'threat', 'dot'].includes(t.kind)
+              ? t.kind : 'sugar') as MissionTarget['kind'],
             label: str(t.label) || 'TARGET',
           }] : []
         })
@@ -149,6 +150,18 @@ export function missionMetricLine(m: MissionState): string {
     case 'obstacle':
       return `gates ${num(x.gates_passed)}/3 · rock contacts ` +
         `${num(x.collisions)} · prox ${num(x.prox).toFixed(2)}`
+    case 'conflict':
+      return `choice ${x.choice ?? 'undecided'} · peak escape ` +
+        `${num(x.peak_escape_command).toFixed(2)} · peak feeding ` +
+        `${num(x.peak_feeding).toFixed(2)} · looming ` +
+        `${num(x.looming).toFixed(2)} · sugar ` +
+        `${x.distance_to_sugar_m ?? '—'} m`
+    case 'chase':
+      return `dot ${x.dot_distance_m ?? '—'} m (closest ` +
+        `${x.min_dot_distance_m ?? '—'} m) · strength ` +
+        `${num(x.dot_strength).toFixed(2)} · side ` +
+        `${num(x.dot_side).toFixed(2)} · turn ` +
+        `${num(x.turn_command).toFixed(2)}`
     default:
       return ''
   }
@@ -159,5 +172,7 @@ export const MISSION_BUTTONS: readonly (readonly [MissionId | 'demo', string])[]
   ['escape', 'Escape'],
   ['choice', 'Choice'],
   ['obstacle', 'Obstacle'],
+  ['conflict', 'Conflict'],
+  ['chase', 'Chase dot'],
   ['demo', '▶ Auto-demo'],
 ]

@@ -19,51 +19,179 @@ const isObj = (x: unknown): x is Record<string, any> =>
 
 /* ---------------- challenges + share-link replay ---------------- */
 
-export type ChallengeId = 'predator' | 'food' | 'conflict'
+export type ChallengeId = 'predator' | 'food' | 'conflict' | 'chase'
 export const CHALLENGES: readonly {
   id: ChallengeId; label: string; mission: MissionId; blurb: string
+  /** No backend mission exists: runs on the browser-worker
+   *  connectome (seeded stimulus, measured outcome). */
+  clientOnly?: boolean
 }[] = [
   { id: 'predator', label: 'Predator attack', mission: 'escape',
     blurb: 'looming-threat escape mission (measured latency)' },
   { id: 'food', label: 'Find food', mission: 'forage',
     blurb: 'forage mission — odor-guided approach to sugar' },
-  { id: 'conflict', label: 'Conflict: food + threat', mission: 'choice',
-    blurb: 'sweet-vs-bitter choice mission + a looming threat spawned at start' },
+  { id: 'conflict', label: 'Conflict: predator + food', mission: 'conflict',
+    blurb: 'sugar + looming predator simultaneously — measured escape-vs-feed choice' },
+  { id: 'chase', label: 'Chase moving dot', mission: 'chase',
+    blurb: 'scented moving dot (vision + odor lure) — catch within 0.9 m' },
 ]
 export const isChallengeId = (x: unknown): x is ChallengeId =>
-  x === 'predator' || x === 'food' || x === 'conflict'
+  x === 'predator' || x === 'food' || x === 'conflict' || x === 'chase'
 
-export interface ShareState { seed: number | null; scenario: ChallengeId | null }
+/** Build-time version stamp for share links. No git hash is
+ *  available to the static build, so this is the package version;
+ *  the data hash (pack sha256 prefix) is what pins the wiring. */
+export const BUILD_VERSION = 'fly-llm-brain@1.0.0'
 
-/** Decode ?seed=123&scenario=predator (challenge= accepted as alias).
- *  Invalid values decode to null, never NaN/garbage into the sim. */
+export type EngineSelection = 'auto' | 'worker' | 'backend' | 'reflex'
+export const isEngineSelection = (x: unknown): x is EngineSelection =>
+  x === 'auto' || x === 'worker' || x === 'backend' || x === 'reflex'
+
+export interface ShareState {
+  seed: number | null
+  scenario: ChallengeId | null
+  brain: string | null
+  mode: string | null
+  engine: EngineSelection | null
+  pure: boolean | null
+  shuffleSeed: number | null
+  dataHash: string | null
+  version: string | null
+}
+
+const intOrNull = (raw: string | null): number | null => {
+  if (raw === null) return null
+  const v = Number(raw)
+  return Number.isFinite(v) ? Math.trunc(v) : null
+}
+
+/** Decode a share/replay link:
+ *  ?seed=&scenario=&brain=malecns&mode=connectome_rate
+ *  &engine=worker&pure=1&shuffle=42&data=<sha256 prefix>&v=<build>
+ *  (challenge= accepted as scenario alias). Invalid values decode
+ *  to null, never NaN/garbage into the sim. */
 export function decodeShareParams(search: string): ShareState {
   const q = new URLSearchParams(
     search.startsWith('?') ? search.slice(1) : search)
-  const rawSeed = q.get('seed')
-  const seedNum = rawSeed === null ? NaN : Number(rawSeed)
   const scenario = q.get('scenario') ?? q.get('challenge')
+  const engine = q.get('engine')
+  const pure = q.get('pure')
+  const data = q.get('data')
   return {
-    seed: Number.isFinite(seedNum) ? Math.trunc(seedNum) : null,
+    seed: intOrNull(q.get('seed')),
     scenario: isChallengeId(scenario) ? scenario : null,
+    brain: q.get('brain'),
+    mode: q.get('mode'),
+    engine: isEngineSelection(engine) ? engine : null,
+    pure: pure === '1' || pure === 'true' ? true
+      : pure === '0' || pure === 'false' ? false : null,
+    shuffleSeed: intOrNull(q.get('shuffle')),
+    dataHash: data && /^[0-9a-f]{6,64}$/i.test(data)
+      ? data.toLowerCase() : null,
+    version: q.get('v'),
   }
 }
 
-/** Encode seed+scenario into a full shareable URL, preserving the
- *  current origin/path and any unrelated params (e.g. freeze/dev). */
+export interface ShareExtra {
+  brain?: string | null
+  mode?: string | null
+  engine?: EngineSelection | null
+  pure?: boolean | null
+  shuffleSeed?: number | null
+  dataHash?: string | null
+  version?: string | null
+}
+
+/** Encode the full replay state into a shareable URL, preserving
+ *  the current origin/path and unrelated params (e.g. freeze/dev).
+ *  Opening it replays seed+scenario on the same brain/mode/engine
+ *  with the same pure/shuffle settings; the data hash lets the
+ *  receiver warn if their pack differs from the sender's. */
 export function buildShareUrl(
-  currentUrl: string, seed: number | null, scenario: ChallengeId | null,
+  currentUrl: string, seed: number | null,
+  scenario: ChallengeId | null, extra: ShareExtra = {},
 ): string {
   const url = new URL(currentUrl)
-  if (seed === null) url.searchParams.delete('seed')
-  else url.searchParams.set('seed', String(Math.trunc(seed)))
-  if (scenario === null) {
-    url.searchParams.delete('scenario'); url.searchParams.delete('challenge')
-  } else {
-    url.searchParams.set('scenario', scenario)
-    url.searchParams.delete('challenge')
+  const setOrDelete = (key: string, value: string | null | undefined) => {
+    if (value === null || value === undefined || value === '') {
+      url.searchParams.delete(key)
+    } else url.searchParams.set(key, value)
   }
+  setOrDelete('seed', seed === null ? null : String(Math.trunc(seed)))
+  setOrDelete('scenario', scenario)
+  url.searchParams.delete('challenge')
+  setOrDelete('brain', extra.brain)
+  setOrDelete('mode', extra.mode)
+  setOrDelete('engine', extra.engine)
+  setOrDelete('pure', extra.pure === null || extra.pure === undefined
+    ? null : extra.pure ? '1' : '0')
+  setOrDelete('shuffle', extra.shuffleSeed === null ||
+    extra.shuffleSeed === undefined
+    ? null : String(Math.trunc(extra.shuffleSeed)))
+  setOrDelete('data', extra.dataHash)
+  setOrDelete('v', extra.version ?? BUILD_VERSION)
   return url.toString()
+}
+
+/* ---------------- null results panel ---------------- */
+
+export interface NullResultRow {
+  label: string
+  effect: number | null
+  pValue: number | null
+  n: number | null
+  verdict: string
+  note: string
+}
+export interface NullResults {
+  rows: NullResultRow[]
+  note: string
+  generated: string
+}
+
+/** Parse /null-results.json defensively (backend track owns the
+ *  file; shapes accepted: {results:[...]}, {null_results:[...]},
+ *  or a bare array). Negative/null findings are first-class rows —
+ *  nothing is filtered for looking bad. Returns undefined when the
+ *  payload carries no usable rows (absent file, SPA fallback HTML,
+ *  empty list), so the panel can say "not published yet" honestly. */
+export function parseNullResults(v: unknown): NullResults | undefined {
+  const list = Array.isArray(v) ? v
+    : isObj(v) && Array.isArray(v.results) ? v.results
+    : isObj(v) && Array.isArray(v.null_results) ? v.null_results
+    : isObj(v) && Array.isArray(v.rows) ? v.rows
+    : null
+  if (!list) return undefined
+  const rows: NullResultRow[] = []
+  for (const r of list) {
+    if (!isObj(r)) continue
+    const label = str(r.label ?? r.metric ?? r.name ?? r.test ??
+      r.hypothesis)
+    if (!label) continue
+    rows.push({
+      label,
+      effect: numOrNull(r.effect ?? r.delta ?? r.difference ??
+        r.effect_size),
+      pValue: numOrNull(r.p_value ?? r.p ?? r.pvalue ?? r.pValue),
+      n: numOrNull(r.n ?? r.trials ?? r.seeds ?? r.n_trials),
+      verdict: str(r.verdict ?? r.conclusion ?? r.result),
+      note: str(r.note ?? r.detail ?? r.honesty),
+    })
+  }
+  if (rows.length === 0) return undefined
+  return {
+    rows,
+    note: isObj(v) ? str(v.note ?? v.summary ?? v.protocol) : '',
+    generated: isObj(v)
+      ? str(v.generated ?? v.generated_at ?? v.date) : '',
+  }
+}
+
+/** p-value formatting that never rounds a real p to "0.00". */
+export function formatPValue(p: number | null): string {
+  if (p === null || !Number.isFinite(p)) return '—'
+  if (p < 0.001) return p.toExponential(1)
+  return p.toFixed(3)
 }
 
 /* ---------------- pure connectome flag ---------------- */

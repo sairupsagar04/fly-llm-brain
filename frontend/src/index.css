@@ -378,6 +378,11 @@ body {
   }
 }
 
+/* drawer handle only exists in the mobile bottom-drawer layout;
+   this base rule MUST precede the media query below or it wins
+   on specificity order and hides the handle on mobile too. */
+.drawer-handle { display: none; }
+
 /* ---------- responsive: recompose, never crush ---------- */
 @media (max-width: 1100px) {
   .tactical-strip { gap: 6px 8px; padding: 7px 9px; }
@@ -391,7 +396,8 @@ body {
   .rail {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
     min-width: 0; height: min(72dvh, 640px);
-    transform: translateY(calc(100% - 46px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    transform: translateY(calc(100% - 46px - env(safe-area-inset-bottom, 0px)));
     transition: transform 260ms var(--ease-out);
     display: flex; flex-direction: column;
     background: var(--paper);
@@ -407,14 +413,18 @@ body {
     border-bottom: 1px solid var(--line);
     font-family: var(--mono); font-size: 11px; font-weight: 800;
     letter-spacing: .1em; text-transform: uppercase;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
   }
+  .rail .ledger { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
   .drawer-grip {
     width: 38px; height: 4px; background: var(--line-bright);
     clip-path: var(--chamfer-sm); flex-shrink: 0;
   }
   .ledger { border-left: 0; }
   .title-plate { left: 10px; top: 10px; }
-  .causality-hud { left: 10px; top: 52px; width: min(340px, calc(100% - 20px)); max-height: calc(100dvh - 260px); }
+  .causality-hud { left: 10px; top: 122px; width: min(340px, calc(100% - 20px)); max-height: calc(100dvh - 330px); }
+  .source-plate { left: 10px; right: 10px; top: 52px; transform: none; text-align: left; }
   .guided-tour { left: 10px; bottom: 196px; width: min(330px, calc(100% - 20px)); }
   .tactical-strip { left: 8px; right: 8px; bottom: 54px; transform: none; max-width: none; justify-content: flex-start; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .tactical-strip::-webkit-scrollbar { display: none; }
@@ -446,5 +456,32 @@ body {
 .shuffle-table th { color: var(--muted); letter-spacing: .08em; font-size: 9.5px; }
 .shuffle-table .is-pass { color: var(--meadow); font-weight: 800; }
 .shuffle-table .is-fail { color: var(--coral); font-weight: 800; }
-/* drawer handle only exists in the mobile bottom-drawer layout */
-.drawer-handle { display: none; }
+
+/* ---------- steering source plate (prominent, always visible) ---------- */
+.source-plate {
+  left: 50%; top: 18px; transform: translateX(-50%);
+  padding: 7px 14px 6px; text-align: center; z-index: 23;
+  display: flex; flex-direction: column; gap: 1px;
+  max-width: calc(100% - 36px);
+}
+.source-name { font-weight: 800; letter-spacing: .14em; font-size: 12px; }
+.source-sub { color: var(--muted); font-size: 9.5px; letter-spacing: .04em; }
+.source-plate.is-worker { border-color: var(--accent); }
+.source-plate.is-worker .source-name { color: var(--accent); }
+.source-plate.is-backend { border-color: var(--meadow); }
+.source-plate.is-backend .source-name { color: var(--meadow); }
+.source-plate.is-reflex { border-color: var(--amber); }
+.source-plate.is-reflex .source-name { color: var(--amber); }
+
+/* ---------- instanced WebGL neuron graph ---------- */
+.graph-gl-wrap { position: relative; }
+.neuron-graph-gl {
+  display: block; width: 100%; height: 264px;
+  border: 1px solid var(--line); background: #12181c;
+  cursor: pointer; touch-action: manipulation;
+}
+.graph-col-label {
+  position: absolute; top: 5px; transform: translateX(-50%);
+  font-family: var(--mono); font-size: 8px; font-weight: 800;
+  letter-spacing: .12em; color: var(--muted); pointer-events: none;
+}

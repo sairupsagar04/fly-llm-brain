@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildShareUrl, causalityGraph, decodeShareParams, neuronIdForWire,
-  parseNeuronInspect, parsePureConnectome, parseShuffleBench, pathwayGraph,
+  buildShareUrl, causalityGraph, decodeShareParams, formatPValue,
+  neuronIdForWire, parseNeuronInspect, parseNullResults,
+  parsePureConnectome, parseShuffleBench, pathwayGraph,
 } from './lab'
 import { parseCausality } from './causality'
 
@@ -12,15 +13,18 @@ describe('share-link seed+scenario encode/decode', () => {
     expect(url).toContain('seed=1234')
     expect(url).toContain('scenario=conflict')
     expect(url).toContain('dev=1') // unrelated params preserved
-    expect(decodeShareParams(new URL(url).search))
-      .toEqual({ seed: 1234, scenario: 'conflict' })
+    const decoded = decodeShareParams(new URL(url).search)
+    expect(decoded.seed).toBe(1234)
+    expect(decoded.scenario).toBe('conflict')
   })
   it('garbage params decode to null, challenge= alias accepted', () => {
-    expect(decodeShareParams('?seed=abc&scenario=nope'))
-      .toEqual({ seed: null, scenario: null })
-    expect(decodeShareParams('?challenge=predator&seed=7.9'))
-      .toEqual({ seed: 7, scenario: 'predator' })
-    expect(decodeShareParams('')).toEqual({ seed: null, scenario: null })
+    const garbage = decodeShareParams('?seed=abc&scenario=nope')
+    expect(garbage.seed).toBeNull()
+    expect(garbage.scenario).toBeNull()
+    const alias = decodeShareParams('?challenge=chase&seed=7.9')
+    expect(alias.seed).toBe(7)
+    expect(alias.scenario).toBe('chase')
+    expect(decodeShareParams('').seed).toBeNull()
   })
 })
 
@@ -119,5 +123,57 @@ describe('live neuron graph model', () => {
     })
     expect(g.edges.filter(e => e.highlighted)).toHaveLength(2)
     expect(g.nodes.find(n => n.id === 'b')?.column).toBe('pool')
+  })
+})
+
+describe('share-link v2 (brain/mode/engine/pure/shuffle/data hash)', () => {
+  it('round-trips the full replay state', () => {
+    const url = buildShareUrl('https://example.app/?dev=1', 99, 'chase', {
+      brain: 'malecns', mode: 'connectome_rate', engine: 'worker',
+      pure: true, shuffleSeed: 42, dataHash: '1e441c479e35',
+      version: 'fly-llm-brain@1.0.0',
+    })
+    const d = decodeShareParams(new URL(url).search)
+    expect(d).toEqual({
+      seed: 99, scenario: 'chase', brain: 'malecns',
+      mode: 'connectome_rate', engine: 'worker', pure: true,
+      shuffleSeed: 42, dataHash: '1e441c479e35',
+      version: 'fly-llm-brain@1.0.0',
+    })
+    expect(url).toContain('dev=1')
+  })
+  it('garbage engine/pure/data decode to null', () => {
+    const d = decodeShareParams(
+      '?engine=nope&pure=maybe&data=xyz&shuffle=abc')
+    expect(d.engine).toBeNull()
+    expect(d.pure).toBeNull()
+    expect(d.dataHash).toBeNull()
+    expect(d.shuffleSeed).toBeNull()
+  })
+})
+
+describe('null results parser (negative results first-class)', () => {
+  it('parses rows with effect/p/n/verdict', () => {
+    const v = parseNullResults({
+      generated: '2026-12-31', note: 'internal control',
+      results: [
+        { label: 'odor turn topology', effect: -0.02, p_value: 0.42,
+          n: 20, verdict: 'null — not topology-carried' },
+        { metric: 'vision avoid', delta: 0.31, p: 0.0004, trials: 20 },
+      ],
+    })!
+    expect(v.rows).toHaveLength(2)
+    expect(v.rows[0].pValue).toBe(0.42)
+    expect(v.rows[0].verdict).toContain('null')
+    expect(v.rows[1].effect).toBe(0.31)
+    expect(formatPValue(0.0004)).toBe('4.0e-4')
+    expect(formatPValue(null)).toBe('—')
+  })
+  it('absent/garbage/empty -> undefined (panel says not published)', () => {
+    expect(parseNullResults(null)).toBeUndefined()
+    expect(parseNullResults('<html>spa fallback</html>')).toBeUndefined()
+    expect(parseNullResults({ results: [] })).toBeUndefined()
+    expect(parseNullResults({ results: [{ effect: 1 }] }))
+      .toBeUndefined()
   })
 })

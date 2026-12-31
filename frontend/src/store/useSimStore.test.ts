@@ -22,6 +22,9 @@ function resetStore() {
     foods: [], obstacles: [], counts: { foods: 0, obstacles: 0 },
     placement: 'none', controlMode: 'connectome_rate',
     connection: 'connected', paused: false, cameraMode: 'chase',
+    engineSelection: 'auto', engineSource: 'backend',
+    workerStatus: 'off', workerError: null, workerInfo: null,
+    shuffleSeed: null, shuffleReport: null, clientChallenge: null,
     threatActive: false, threatPos: null, backendMode: null,
     decoderCalibration: null, commandComponents: null,
     seq: null, health: null,
@@ -331,7 +334,7 @@ describe('frontend truth: pills never degrade on absent evidence', () => {
   it('derivePills: PENDING payload + degraded connection still reads live', () => {
     const pills = derivePills('connectome-only',
       { ...llmPending }, null)
-    expect(pills.connLabel).toBe('LIVE CONNECTOME')
+    expect(pills.connLabel).toBe('BACKEND CONNECTOME')
     expect(pills.llmLabel).toBe('LLM · PENDING') // never LLM OFFLINE·PENDING
     expect(pills.llmAvailable).toBe(true)
   })
@@ -339,7 +342,7 @@ describe('frontend truth: pills never degrade on absent evidence', () => {
   it('derivePills: offline payload + available health = idle lane, live', () => {
     const pills = derivePills('connectome-only',
       { ...llmPending, status: 'offline' }, healthOk())
-    expect(pills.connLabel).toBe('LIVE CONNECTOME')
+    expect(pills.connLabel).toBe('BACKEND CONNECTOME')
     expect(pills.llmLabel).toBe('LLM INFERWAY FREE LANE · IDLE')
   })
 
@@ -347,7 +350,7 @@ describe('frontend truth: pills never degrade on absent evidence', () => {
     const h = healthOk(); h.llm!.available = false; h.ollama.available = false
     const pills = derivePills('connectome-only',
       { ...llmPending, status: 'offline' }, h)
-    expect(pills.connLabel).toBe('CONNECTOME-ONLY')
+    expect(pills.connLabel).toBe('BACKEND · CONNECTOME-ONLY')
     expect(pills.llmLabel).toContain('OFFLINE')
   })
 
@@ -463,5 +466,46 @@ describe('frontend truth: reset immediate UI + seq', () => {
     expect(S().seq).toBe(2)
     // post-reset lines sort above the previous run despite low tick
     expect(S().events[0].text).toContain('reset fly')
+  })
+})
+
+describe('engine arbitration (worker / backend / reflex)', () => {
+  it('auto: reflex while loading, worker when ready, backend when live', async () => {
+    const { deriveEngineSource } = await import('./useSimStore')
+    const base = { engineSelection: 'auto' as const,
+      controlMode: 'connectome_rate' as const }
+    expect(deriveEngineSource({ ...base, connection: 'mock',
+      workerStatus: 'loading' })).toBe('reflex')
+    expect(deriveEngineSource({ ...base, connection: 'mock',
+      workerStatus: 'ready' })).toBe('worker')
+    expect(deriveEngineSource({ ...base, connection: 'connected',
+      workerStatus: 'ready' })).toBe('backend')
+    expect(deriveEngineSource({ ...base, connection: 'mock',
+      workerStatus: 'error' })).toBe('reflex')
+  })
+  it('explicit worker is never overridden by backend waking', async () => {
+    const { deriveEngineSource } = await import('./useSimStore')
+    expect(deriveEngineSource({ engineSelection: 'worker',
+      controlMode: 'connectome_rate', connection: 'connected',
+      workerStatus: 'ready' })).toBe('worker')
+    expect(deriveEngineSource({ engineSelection: 'reflex',
+      controlMode: 'connectome_rate', connection: 'connected',
+      workerStatus: 'ready' })).toBe('reflex')
+  })
+  it('spiking never silently runs the rate worker', async () => {
+    const { deriveEngineSource } = await import('./useSimStore')
+    expect(deriveEngineSource({ engineSelection: 'auto',
+      controlMode: 'connectome_spiking', connection: 'mock',
+      workerStatus: 'ready' })).toBe('reflex')
+    expect(deriveEngineSource({ engineSelection: 'auto',
+      controlMode: 'connectome_spiking', connection: 'connected',
+      workerStatus: 'ready' })).toBe('backend')
+  })
+  it('worker pill label is prominent and truthful', () => {
+    const pills = derivePills('mock',
+      { status: 'offline', prompt_summary: '', sensory_injection: {},
+        interpreted_intent: '', active_neurons: [], reasoning: '',
+        latency_ms: 0, provenance: 'none' }, null, 'worker', 'ready')
+    expect(pills.connLabel).toBe('CONNECTOME (browser worker)')
   })
 })

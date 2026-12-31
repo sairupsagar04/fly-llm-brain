@@ -6,6 +6,7 @@ import {
   type GraphColumn, type GraphNode, type NeuronGraph,
 } from '../../sim/lab'
 import { fmt } from '../../sim/causality'
+import NeuronGraphGL from './NeuronGraphGL'
 
 export { Bar }
 
@@ -37,6 +38,8 @@ export default function ConnectomeMiniGraph() {
   const silenced = useSimStore(x => x.silencedNeurons)
   const { inspectNeuron, toggleSilenceNeuron } = useSimStore.getState()
   const live = connection === 'connected' || connection === 'connectome-only'
+  const engineSource = useSimStore(x => x.engineSource)
+  const workerStatus = useSimStore(x => x.workerStatus)
 
   const bars = (
     <div className="motor-bars">
@@ -52,13 +55,72 @@ export default function ConnectomeMiniGraph() {
     : causality ? causalityGraph(causality)
     : null
 
+  if (engineSource === 'worker' && workerStatus === 'ready') {
+    const selW = selected
+    const selSilencedW = selW ? !!silenced[selW.id] : false
+    return (
+      <div>
+        <NeuronGraphGL />
+        {selW && (
+          <div className="neuron-inspect" role="status"
+            aria-label={`Neuron inspect: ${selW.label}`}>
+            <p className="mission-title">
+              {inspect?.label ?? selW.label}
+              <span className="fineprint">
+                {' '}id {selW.id} · {inspect?.type || selW.column}
+                {inspect?.role ? ` · ${inspect.role}` : ''}
+              </span>
+            </p>
+            <p className="mission-metrics">
+              activity {fmt(inspect?.activity ?? selW.activation)}
+              {selSilencedW ? ' · SILENCED' : ''}
+            </p>
+            {inspect && inspect.id === selW.id && (
+              <>
+                <p className="fineprint">
+                  inputs ({inspect.inputs.length} shown):{' '}
+                  {inspect.inputs.slice(0, 8).map(l =>
+                    `${l.label}${l.weight != null
+                      ? ` w=${l.weight.toFixed(3)}` : ''}` +
+                    `${l.transmitter ? ` ${l.transmitter}` : ''}`)
+                    .join(' · ') || 'none in extract'}
+                </p>
+                <p className="fineprint">
+                  outputs ({inspect.outputs.length} shown):{' '}
+                  {inspect.outputs.slice(0, 8).map(l =>
+                    `${l.label}${l.weight != null
+                      ? ` w=${l.weight.toFixed(3)}` : ''}` +
+                    `${l.transmitter ? ` ${l.transmitter}` : ''}`)
+                    .join(' · ') || 'none in extract'}
+                </p>
+                {inspect.note &&
+                  <p className="fineprint">{inspect.note}</p>}
+              </>
+            )}
+            <div className="scenario-row">
+              <Button variant={selSilencedW ? 'primary' : 'danger'}
+                onClick={() => toggleSilenceNeuron(selW.id)}>
+                {selSilencedW ? 'Unsilence neuron' : 'Silence neuron'}
+              </Button>
+              <Button onClick={() => inspectNeuron(selW)}>
+                Re-inspect
+              </Button>
+            </div>
+          </div>
+        )}
+        {bars}
+      </div>
+    )
+  }
+
   if (!graph) {
     return (
       <div>
         <Notice>
-          No live neuron graph — browser fallback is steering
-          (MLP/reflex) and has no neuron pools, so none are faked.
-          Start the backend for the real graph.
+          No live neuron graph — reflex fallback is steering and
+          has no neuron pools, so none are faked. The browser
+          worker connectome graph appears when the worker pack
+          loads; the backend graph appears when it connects.
         </Notice>
         {bars}
       </div>

@@ -139,7 +139,7 @@ class TestMissionsLivePipeline(unittest.TestCase):
         health = health_payload(self.conn, None, False)
         self.assertEqual(
             set(health["missions"]["missions"]),
-            {"forage", "escape", "choice", "obstacle"})
+            {"forage", "escape", "choice", "obstacle", "conflict", "chase"})
 
 
 if __name__ == "__main__":

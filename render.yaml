@@ -16,8 +16,24 @@ services:
     envVars:
       - key: LLM_PROVIDER
         value: inferway
+      # Round-2 critique: the previous value named an
+      # "uncensored" model -- a bad look and a bad default for a
+      # public science demo (the LLM only translates scenarios /
+      # explains readouts; it needs no uncensored lane). No
+      # verified non-uncensored Inferway free-tier model id is
+      # known to this repo, so none is invented here: this is a
+      # dashboard-only placeholder. ACTION FOR ARC: in the Render
+      # dashboard set INFERWAY_MODEL to a current non-uncensored
+      # free-tier model id from the Inferway console (keep the
+      # key "Free tier only"). Until then, the already-deployed
+      # service keeps whatever INFERWAY_MODEL is set in its
+      # dashboard env (sync: false does not overwrite it), and
+      # flybrain/llm_provider.py's built-in default still names
+      # the uncensored model if the env var is unset -- that
+      # default is outside this track's edit scope and should be
+      # changed in the same pass as the dashboard value.
       - key: INFERWAY_MODEL
-        value: qwen/qwen4-35b-a3b-uncensored
+        sync: false
       # Paste the key in the Render dashboard only. Never in this
       # file, the repo, the frontend, or chat. Keep the key set to
       # "Free tier only" in the Inferway console.

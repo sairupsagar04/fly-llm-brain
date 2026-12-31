@@ -136,14 +136,21 @@ export default function BrainBoard() {
   // Pills derive from payload LLM status + last-known health, never
   // from connection/health alone: a starved health poll or a mode
   // switch must not read as CONNECTOME-ONLY / LLM OFFLINE·PENDING.
-  const pills = derivePills(connection, llm, health)
+  const engineSource = useSimStore(s => s.engineSource)
+  const workerStatus = useSimStore(s => s.workerStatus)
+  const workerInfo = useSimStore(s => s.workerInfo)
+  const pills = derivePills(
+    connection, llm, health, engineSource, workerStatus)
   return (
     <div className="ledger">
       <header className="ledger-header">
         <div className="ledger-title-row">
           <div>
             <h1>Fly-LLM-Brain</h1>
-            <p className="ledger-sub">Fly Connectome Lab · Drosophila · meadow</p>
+            <p className="ledger-sub">
+              Fly Connectome Lab · MaleCNS extract: 7,998 of ~165k
+              neurons · meadow
+            </p>
           </div>
           <span className={`state-badge badge-${state}`}>{state}</span>
         </div>
@@ -220,10 +227,24 @@ export default function BrainBoard() {
             heuristic, dynamics are a rate-model abstraction
           </p>
         )}
-        {!live && (
+        {engineSource === 'worker' && (
+          <p className="ledger-note">
+            CONNECTOME (browser worker) steering —{' '}
+            {workerInfo?.label ?? 'MaleCNS v1.0'} ·{' '}
+            {workerInfo?.subtitle ?? '7,998 of ~165k neurons'}.
+            Backend {live ? 'connected (standby)' : 'asleep'}; no
+            server needed. LLM offline in worker mode.
+          </p>
+        )}
+        {engineSource === 'reflex' && (
           <p className="ledger-warn">
-            BROWSER FALLBACK — connectome not steering; backend
-            unreachable (local: python3 -m flybrain.server)
+            REFLEX FALLBACK — connectome not steering
+            {workerStatus === 'loading'
+              ? ' yet (worker pack loading)'
+              : workerStatus === 'error'
+                ? ' (worker unavailable)'
+                : ''}; backend{' '}
+            {live ? 'connected' : 'unreachable'}.
           </p>
         )}
       </header>

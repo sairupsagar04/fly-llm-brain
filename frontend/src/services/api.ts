@@ -187,6 +187,8 @@ export function normalizePayload(v: unknown): TickPayload | null {
           .map((f, i): Food => ({ id: num(f.id, 20000 + i), pos: vec(f.pos) as Vec3,
             kind: f.kind === 'bitter' ? 'bitter' : 'sugar' })),
         threat: Array.isArray(p.world.threat) ? vec(p.world.threat) as Vec3 : null,
+        movingDot: Array.isArray(p.world.moving_dot)
+          ? vec(p.world.moving_dot) as Vec3 : null,
         light_on: p.world.light_on !== false,
         counts: pickCounts(p),
       }

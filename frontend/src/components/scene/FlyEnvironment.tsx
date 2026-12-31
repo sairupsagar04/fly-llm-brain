@@ -3,135 +3,29 @@ import { Canvas, useFrame, useThree, type ThreeEvent } from '@react-three/fiber'
 import { OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import FlyModel from './FlyModel'
+import LocalEngine from './LocalEngine'
 import {
-  currentThreatPos, isBrowserOwnedMode, placementGhostRef, poseBuffer,
-  simRef, trainingRef, useSimStore, visualPoseRef,
-  type TickPayload, type Vec3,
+  currentThreatPos, movingDotRef, placementGhostRef, poseBuffer,
+  simRef, useSimStore, visualPoseRef,
+  type Vec3,
 } from '../../store/useSimStore'
 import { quatFromPose } from '../../sim/poseBuffer'
 import { CameraBranchHysteresis, snapToShadowTexel } from '../../sim/cameraHysteresis'
 import {
-  RAY_OFFSETS, RAY_RANGE, castVisionRays, clearCameraPosition, createSim,
-  mulberry32, stepSim, swoopThreat, terrainHeight,
-  type Env, type LocalControlMode, type Obstacle,
+  RAY_OFFSETS, RAY_RANGE, castVisionRays, clearCameraPosition,
+  mulberry32, terrainHeight, type Obstacle,
 } from '../../sim/engine'
 import {
   resolvePlacementPoint, THREAT_SPAWN_HEIGHT,
 } from '../../sim/placement'
-import { evolveAsync, evolutionInFlight } from '../../sim/evolutionClient'
 import { DPR_TIERS, initialQuality, nextQuality } from '../../sim/quality'
 import { grassCountForTier } from '../../sim/flyMorphology'
 import { barkTextures, groundTextures, rockTextures } from './proceduralTextures'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 
-const EPISODE_SECONDS = 26
-
-function MockEngine() {
-  const acc = useRef(0), tick = useRef(0)
-  useFrame((_, rawDt) => {
-    const s = useSimStore.getState()
-    // Browser-owned modes (reflex / evolved MLP) run the local engine
-    // even when the backend is connected — standing down for a backend
-    // that is not steering them was the flatline bug. Connectome modes
-    // stand down only while the backend is actually driving; with no
-    // backend they fall back locally (hybrid) and the board labels it.
-    const backendDriving =
-      (s.connection === 'connected' || s.connection === 'connectome-only') &&
-      !isBrowserOwnedMode(s.controlMode)
-    if (s.paused || backendDriving) return
-    const localMode: LocalControlMode =
-      s.controlMode === 'evolved_mlp' ? 'evolved_mlp'
-      : s.controlMode === 'reflex_baseline' ? 'reflex_baseline' : 'hybrid'
-    const speedMul = trainingRef.enabled ? trainingRef.speed : 1
-    // fixed-step substeps; speed-up multiplies simulated time, capped for frame budget
-    let simDt = Math.min(rawDt, 0.05) * speedMul
-    const step = 1 / 60
-    let guard = 0
-    while (simDt > 0 && guard++ < 40) {
-      const dt = Math.min(step, simDt)
-      simDt -= dt
-      const st = simRef.sim
-      const threatActive = st.time < simRef.threatUntil
-      if (threatActive) {
-        // Predator swoop toward the target, then hold. The env senses
-        // the CURRENT swoop position — the same point ThreatMesh
-        // renders — so looming tracks the visible threat.
-        simRef.threatFrom = swoopThreat(simRef.threatFrom, simRef.threatPos, dt)
-      } else if (s.threatActive) {
-        useSimStore.setState({ threatActive: false, threatPos: null })
-      }
-      const env: Env = {
-        obstacles: s.obstacles, foods: s.foods,
-        threat: threatActive ? simRef.threatFrom : null, lightOn: s.lightOn,
-      }
-      stepSim(st, env, simRef.genome, dt, localMode)
-      simRef.episodeTime += dt
-      trainingRef.reward = st.reward
-
-      // training: episode boundary → neuroevolution in a Web Worker
-      // (never synchronous in useFrame). Fly keeps flying the current
-      // best genome while the generation evaluates off-thread.
-      if (trainingRef.enabled && !evolutionInFlight() &&
-          (simRef.episodeTime >= EPISODE_SECONDS || (st.landed && st.time >= st.feedUntil - 2.9))) {
-        simRef.episodeTime = 0
-        void evolveAsync(simRef.population, env, simRef.generationSeed++)
-          .then(result => {
-            simRef.population = result.population
-            simRef.genome = result.best
-            trainingRef.generation += 1
-            trainingRef.episode += 1
-            trainingRef.bestFitness = result.bestFitness
-            trainingRef.meanFitness = result.meanFitness
-            trainingRef.successRate = result.successRate
-            trainingRef.history = [...trainingRef.history, result.bestFitness].slice(-40)
-            simRef.sim = createSim(500 + trainingRef.episode * 13, [(Math.random() - 0.5) * 8, 1.7, 5.5])
-            trainingRef.reward = 0
-          })
-      }
-    }
-    acc.current += rawDt
-    if (acc.current >= 0.1) {
-      acc.current = 0
-      tick.current += 1
-      const st = simRef.sim, sen = st.sensory
-      const side = sen.vision_left > sen.vision_right ? 'left' : 'right'
-      const prompt =
-        st.state === 'EVADING' ? `Looming threat closing (${sen.looming.toFixed(2)})`
-        : st.state === 'AVOIDING' ? `Obstacle ${side}, proximity ${Math.max(sen.vision_left, sen.vision_center, sen.vision_right).toFixed(2)}`
-        : st.state === 'FORAGING' ? `Odor L ${sen.odor_left.toFixed(2)} / R ${sen.odor_right.toFixed(2)} — casting upwind`
-        : st.state === 'LANDED' ? 'On food source, feeding'
-        : 'Meadow nominal; cruising with saccades'
-      const payload: TickPayload = {
-        tick: tick.current,
-        fly: { pos: [...st.pos] as Vec3, vel: [...st.vel] as Vec3, rot: [st.pitch, st.heading, st.roll], wing_speed: st.wing_speed },
-        sensory: sen, motor: st.motor, state: st.state,
-        llm: {
-          // Honest offline: no fabricated reasoning, no fake neurons.
-          status: 'offline' as const,
-          prompt_summary: prompt,
-          sensory_injection: {
-            vision_left: +sen.vision_left.toFixed(2), vision_center: +sen.vision_center.toFixed(2),
-            vision_right: +sen.vision_right.toFixed(2), looming: +sen.looming.toFixed(2),
-            odor_left: +sen.odor_left.toFixed(2), odor_right: +sen.odor_right.toFixed(2),
-          },
-          interpreted_intent: '',
-          active_neurons: [],
-          reasoning: '',
-          latency_ms: 0,
-          provenance: 'none',
-        },
-        training: { ...trainingRef },
-        mode: s.controlMode,
-      }
-      s.setTelemetry(payload, 'local')
-    }
-  }, -3)
-  return null
-}
-
 /**
  * Computes the single visual pose once per frame, before every
- * consumer (priority -2; MockEngine steps at -3, model/camera at 0).
+ * consumer (priority -2; LocalEngine steps at -3, model/camera at 0).
  * Backend driving → interpolation buffer sampled ~100 ms behind real
  * time. Browser fallback → direct sim pose (already 60 Hz, no
  * staircase to fix, no added latency). Paused → freeze the visual
@@ -147,9 +41,7 @@ function PoseDriver() {
     // Browser-owned modes render the direct local pose even when the
     // backend is connected (its ticks are meta-only there).
     const backendDriving =
-      (s.connection === 'connected' || s.connection === 'connectome-only') &&
-      !isBrowserOwnedMode(s.controlMode) &&
-      poseBuffer.depth > 0
+      s.engineSource === 'backend' && poseBuffer.depth > 0
     if (backendDriving) {
       const pose = poseBuffer.sampleAt(performance.now())
       if (pose) {
@@ -1115,6 +1007,35 @@ function MissionMarkers() {
   )
 }
 
+
+/** Chase dot: scented moving lure (backend mission or worker
+ *  challenge). Position from movingDotRef at frame rate. */
+function DotMesh() {
+  const ref = useRef<THREE.Group>(null!)
+  useFrame(({ clock }) => {
+    const p = movingDotRef.pos
+    if (!p) { ref.current.visible = false; return }
+    ref.current.visible = true
+    const pulse = 1 + Math.sin(clock.elapsedTime * 6) * 0.15
+    ref.current.position.set(p[0], p[1], p[2])
+    ref.current.scale.setScalar(pulse)
+  })
+  return (
+    <group ref={ref} visible={false}>
+      <mesh castShadow>
+        <sphereGeometry args={[0.16, 20, 14]} />
+        <meshStandardMaterial color="#f2a541" emissive="#8a4d00"
+          emissiveIntensity={0.7} roughness={0.35} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.5, 0]}>
+        <ringGeometry args={[0.3, 0.42, 28]} />
+        <meshBasicMaterial color="#f2a541" transparent opacity={0.55}
+          side={THREE.DoubleSide} />
+      </mesh>
+    </group>
+  )
+}
+
 export default function FlyEnvironment() {
   const [dpr, setDpr] = useState<number>(DPR_TIERS[DPR_TIERS.length - 1])
   const obstacles = useSimStore(s => s.obstacles)
@@ -1142,7 +1063,8 @@ export default function FlyEnvironment() {
       <MissionMarkers />
       <FlyModel />
       <Sightlines />
-      <MockEngine />
+      <LocalEngine />
+      <DotMesh />
       <PoseDriver />
       <CameraRig />
       <AdaptiveQuality onTier={setDpr} />
