@@ -1,15 +1,34 @@
 # Fly-LLM-Brain
 
+### 7,998 of ~165k neurons: a MaleCNS v1.0 extract, not the whole fly brain
+
 A simulated fly in a 3D meadow, steered by a real *Drosophila*
 connectome extract — with every tick splitting **connectome output
 vs hand-set interface term**, so you can see exactly how much of
 each decision the graph actually made. An LLM translates scenarios
 to sensory channels and explains readouts; it never steers.
 
-![Demo placeholder diagram — replace with a real demo GIF](docs/demo-placeholder.svg)
+![Animated top-down trace generated from the simulation (not a screen recording)](docs/demo-generated-from-sim.gif)
 
-*Placeholder diagram, not a screenshot. A real demo GIF belongs
-here; until one is recorded, this labelled diagram stands in.*
+*Generated-from-sim animation, labelled as such: rendered headlessly
+with PIL from a real MaleCNS session trace (fly path + sugar +
+predator, top-down). It is **not** a screen recording of the 3D
+frontend — a recorded demo GIF still belongs here. The earlier
+placeholder diagram is at
+[docs/demo-placeholder.svg](docs/demo-placeholder.svg).*
+
+> **Real vs interface — the one box to read**
+>
+> | Real (from data) | Interface / modelled (hand-set, labelled) |
+> |---|---|
+> | Wiring + synapse counts of the extract; cell types/sides | Bilateral steering term (`interface_not_connectome_not_biology`) — most steering sign/magnitude |
+> | Named pools (LPLC2, LC4, DNp01, DNa, ORN, gustatory) | Taste valence, proboscis drive, odor→food learning (Rescorla–Wagner) |
+> | DNp01 silencing removes its recurrent effects in-graph | Rate/LIF dynamics, decoder gains/calibration, body physics, sensing geometry |
+> | Neurotransmitter *predictions* (not measurements) | LLM scenario→channel mapping (interpretation, never steering) |
+>
+> Every payload splits each command into connectome vs interface
+> shares. Where the interface share is high, it — not the graph —
+> dominates, and the UI says so.
 
 **Live demo:** frontend on Vercel (`fly-llm-brain.vercel.app`),
 backend on Render (`fly-llm-brain-api.onrender.com`, free tier —
@@ -24,9 +43,17 @@ reflex/MLP hybrid that is **not** the connectome, and says so.
   named neuron pools (with counts) → connectome/interface split →
   motor command, every tick. Viewer trials record measured
   failures (timeout, no response, contact) with numbers. No score.
-- **Giant-fiber experiment:** paired intact vs "cut giant fiber"
-  (DNp01 zeroed) looming trials with latency distributions and CSV
-  export, beside a validation panel of published measured values.
+- **Giant-fiber cut, true silencing:** `set_gf_cut` clamps the
+  DNp01 neurons to 0 every sim step (merged with your own silenced
+  set), so recurrent effects are gone — not readout zeroing. The
+  escape mission's trial 2 uses the same wiring. (The offline sweep
+  in `experiment.py` is a separate path; see docs/guide.md.)
+- **Conflict + chase missions:** predator and sugar at once, with
+  the measured choice logged (escape vs feed); and a moving dot
+  (client-movable via `set_moving_dot`) that drives vision only.
+- **Share/replay:** fixed dt = 1/18 s, session export/import
+  (JSON/CSV) carrying seed, scenario, brain, mode, data hash and
+  git SHA — see docs/guide.md.
 - **Two real brains:** MaleCNS v1.0 male-CNS extract (default,
   7,998 neurons / 327,173 edges) and FlyWire FAFB v783
   (1,447 / 23,324, `--brain flywire`), plus a labelled synthetic
@@ -47,25 +74,28 @@ Inferway free lane hosted) is async/event-driven only — the tick
 loop never waits on it, and offline means "LLM offline", never
 fabricated reasoning. Full detail: [docs/guide.md](docs/guide.md).
 
-## Quickstart
+## Quickstart (3 commands)
 
 ```bash
-# CLI only (stdlib Python >= 3.10, no pip installs)
-python -m flybrain.cli --no-llm "looming shadow"
-python -m flybrain.cli --validate
-python -m unittest discover -s tests -v
-
-# Live bridge + frontend
-pip install -r requirements-server.txt
-python3 -m flybrain.server --no-llm     # http://localhost:8000
-cd frontend && npm install && npm run dev  # http://localhost:5173
-npm test && npm run build               # vitest + tsc + vite build
+python -m flybrain.cli --no-llm "looming shadow"   # CLI, stdlib only
+pip install -r requirements-server.txt && python3 -m flybrain.server --no-llm  # backend :8000
+cd frontend && npm install && npm run dev          # frontend :5173
 ```
 
-With Ollama running (`ollama pull qwen2.5-coder:3b`), drop
-`--no-llm` for LLM scenario translation/explanation. Hosted
-(Vercel + Render + Inferway) steps are in
-[docs/guide.md](docs/guide.md#hosted-path-vercel-frontend--render-backend--inferway-llm).
+Tests: `python -m unittest discover -s tests -v` and
+`cd frontend && npm test && npm run build`. With Ollama running
+(`ollama pull qwen2.5-coder:3b`), drop `--no-llm` for LLM scenario
+translation/explanation. Hosted (Vercel + Render + Inferway) steps
+are in [docs/guide.md](docs/guide.md#hosted-path-vercel-frontend--render-backend--inferway-llm).
+
+## Pipeline
+
+`stimulus (placed/mission/client dot) → sensing (world.py) →
+sensory channels → connectome propagation (rate/LIF, silencing
+applied in-graph) → population readout → decoder (connectome +
+labelled interface term, shares reported) → command filter →
+body (fixed dt 1/18) → causality HUD / mission scoring`.
+The LLM sits beside this loop (async translate/explain only).
 
 ## Measured summary (details + dates in docs/measurements.md)
 
@@ -96,6 +126,17 @@ Spiking spot value, same protocol: odor-left turn -0.451
 
 Full logs, protocols and superseded tables:
 [docs/measurements.md](docs/measurements.md).
+
+**Reproduce each published number:**
+
+| Number above | Command |
+|---|---|
+| Sensitivity table / shares | `python -m unittest tests.test_sensitivity tests.test_improvements_round1 -v` |
+| Giant-fiber latency (live cut) | `python -m unittest tests.test_missions tests.test_share_replay -v` (escape mission, DNp01 silenced in-graph) |
+| Parity / tick medians | `python -m unittest tests.test_parity_contract -v`; tick ms in `/health` |
+| Taste pool means | `python -m unittest tests.test_improvements_round1 -v` |
+| Load/validation counts | `python -m flybrain.cli --validate` |
+| Real vs null models (N=200/null, Dale-preserving) | Looming escape topology-carried (sign-preserving p=0.005, z=10.96; class-boundary p=0.015); vision carried only within-class (p=0.005) not broader null (p=0.065); **odor not topology-carried under any null** (p≥0.43); weight-only all fail (caveat in docs). Pure vs interface 100 seeds: odor pure 1/100+0/100 vs interface 100/100, vision/looming pure 100/100. [docs/null-models.md](docs/null-models.md), reproduce: `python tools/null_models.py` |
 
 ## Honest limits — read before quoting anything
 
@@ -129,6 +170,10 @@ Full logs, protocols and superseded tables:
 - [DATA_LICENSE.md](DATA_LICENSE.md) — data licences & citations
 - [docs/ci.yml.txt](docs/ci.yml.txt) — copy of the CI workflow
   (see below)
+- [docs/PLAYTEST_REPORT_2026-12-28.md](docs/PLAYTEST_REPORT_2026-12-28.md)
+  and [docs/UPGRADE_PLAN.md](docs/UPGRADE_PLAN.md) — lab notebook /
+  plan, moved out of the repo root (historical; numbers there are
+  superseded by docs/measurements.md where they differ)
 
 ## CI
 

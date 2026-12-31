@@ -18,6 +18,8 @@ permission) and keep the MaleCNS CC BY 4.0 attribution. The MIT
 licence also does not cover the upstream datasets themselves — only
 the code and documentation written for this project.
 
+Per-directory notices: [`data-malecns/NOTICE.md`](data-malecns/NOTICE.md) (CC BY 4.0) and [`data-flywire/NOTICE.md`](data-flywire/NOTICE.md) (CC BY-NC 4.0) travel with the extracts if they are copied alone.
+
 ## FlyWire FAFB v783 subcircuit (`data-flywire/`)
 
 `data-flywire/connections.csv`, `data-flywire/neurons.json` and
@@ -87,7 +89,7 @@ simulator-interface heuristic; dynamics are an abstraction;
 escape readout uses a measured MaleCNS cruise-baseline calibration
 (interface calibration, not biology; decoder.MALECNS_ESCAPE_CALIBRATION,
 re-derive via tools/measure_escape_baseline.py). Sensitivity parity
-passed 2026-12-30; see UPGRADE_PLAN Phase 6.
+passed 2026-12-30; see docs/UPGRADE_PLAN.md Phase 6.
 
 ## Synthetic sample (`data/`)
 
