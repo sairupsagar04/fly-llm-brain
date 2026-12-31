@@ -147,7 +147,19 @@ class World:
     takeoff_at: float = 0.0
     state: str = "CRUISING"
     next_id: int = 1000
-    rng: random.Random = field(default_factory=lambda: random.Random(11))
+    # Deterministic replay seed (round 2): every stochastic choice
+    # that belongs to the world draws from rng seeded here, never
+    # from wall clock / global random. Default 11 preserves the
+    # historical deterministic behaviour.
+    seed: int = 11
+    rng: random.Random = field(init=False, repr=False)
+    # Chase-the-dot stimulus (client-placeable): a small moving
+    # visual target. Position/velocity are stimulus state only;
+    # sensing turns it into vision channels, nothing steers to it
+    # except the normal pipeline.
+    moving_dot: list | None = None
+    moving_dot_vel: list = field(default_factory=lambda: [0.0, 0.0, 0.0])
+    moving_dot_turn: float = 0.0  # rad/s velocity rotation (orbit)
     # Collision smoothing state: queued positional correction (xz metres)
     # still to apply, ticks left to spread it over, and decaying impulse
     # velocity (xz m/s). All zero when not in contact.
@@ -155,10 +167,20 @@ class World:
     pending_correction_ticks: int = 0
     impulse_vel: list = field(default_factory=lambda: [0.0, 0.0])
 
+    def __post_init__(self):
+        self.seed = int(self.seed)
+        self.rng = random.Random(self.seed)
+
+    def reseed(self, seed: int):
+        """Reset the world RNG from an explicit replay seed."""
+        self.seed = int(seed)
+        self.rng = random.Random(self.seed)
+        return self.seed
+
     @classmethod
-    def fresh(cls):
+    def fresh(cls, seed: int = 11):
         obstacles, foods = default_world()
-        return cls(obstacles=obstacles, foods=foods)
+        return cls(obstacles=obstacles, foods=foods, seed=int(seed))
 
     def clear_objects(self) -> dict:
         """Remove every food/obstacle/threat; return what was cleared.
@@ -169,11 +191,15 @@ class World:
         """
         cleared = {"foods": len(self.foods),
                    "obstacles": len(self.obstacles),
-                   "threat": 1 if self.threat else 0}
+                   "threat": 1 if self.threat else 0,
+                   "moving_dot": 1 if self.moving_dot else 0}
         self.foods = []
         self.obstacles = []
         self.threat = None
         self.threat_until = 0.0
+        self.moving_dot = None
+        self.moving_dot_vel = [0.0, 0.0, 0.0]
+        self.moving_dot_turn = 0.0
         return cleared
 
     def object_counts(self) -> dict:
@@ -296,12 +322,38 @@ def sense(world: World) -> dict:
                              -(world.threat[2] - pos[2]))
         diff = (bearing - heading + math.pi) % (2 * math.pi) - math.pi
         threat_side = _clamp(diff / 1.2, -1.0, 1.0)
+    # Moving dot: bearing/distance -> vision channels at 0.25
+    # weight (full weight read as an obstacle and the fly avoided
+    # it -- measured chase timeout) plus the scented-lure odor
+    # below. No looming. Strength fades by 6 m; side split uses
+    # the same bearing convention as threat_side.
+    dot_strength = 0.0; dot_side = 0.0; dot_distance = None
+    if world.moving_dot:
+        dot_distance = math.dist(pos, world.moving_dot)
+        dot_strength = _clamp((6.0 - dot_distance) / 6.0)
+        bearing = math.atan2(world.moving_dot[0] - pos[0],
+                             -(world.moving_dot[2] - pos[2]))
+        diff = (bearing - heading + math.pi) % (2 * math.pi) - math.pi
+        dot_side = _clamp(diff / 1.2, -1.0, 1.0)
+    if world.moving_dot:
+        # Scented lure (modelled, labelled): vision alone reads as
+        # an obstacle to avoid (measured chase timeout), so the dot
+        # also emits a bilateral odor plume like sugar. Steering
+        # still goes through the normal odor pipeline/interface.
+        dot_odor = dot_strength * 0.9
+        odor_left = max(odor_left,
+                        dot_odor * _clamp(-dot_side + 0.5))
+        odor_right = max(odor_right,
+                         dot_odor * _clamp(dot_side + 0.5))
     ground = _clamp(1 - (pos[1] - terrain_height(pos[0], pos[2])) / 2.2)
     vision_left = max(ray_prox[0], ray_prox[1], ray_prox[2] * 0.8,
-                      looming * _clamp(-threat_side + 0.35))
-    vision_center = max(ray_prox[2], ray_prox[3], ray_prox[4])
+                      looming * _clamp(-threat_side + 0.35),
+                      dot_strength * 0.25 * _clamp(-dot_side + 0.35))
+    vision_center = max(ray_prox[2], ray_prox[3], ray_prox[4],
+                        dot_strength * 0.25 * _clamp(1.0 - abs(dot_side)))
     vision_right = max(ray_prox[6], ray_prox[5], ray_prox[4] * 0.8,
-                       looming * _clamp(threat_side + 0.35))
+                       looming * _clamp(threat_side + 0.35),
+                       dot_strength * 0.25 * _clamp(dot_side + 0.35))
     # Sector term (see VISION_HALF_ANGLE): every obstacle inside the
     # compound-eye half-angle contributes distance proximity weighted
     # into L/C/R by bearing, so nothing falls between the 7 rays.
@@ -348,6 +400,9 @@ def sense(world: World) -> dict:
         # Gustatory channels (modelled contact taste; see _taste).
         "taste_sweet": taste_sweet, "taste_bitter": taste_bitter,
         "bitter_side": bitter_side, "feeding": feeding,
+        "moving_dot_strength": dot_strength,
+        "moving_dot_side": dot_side,
+        "moving_dot_distance_m": dot_distance,
         "ground": ground,
         "light": 0.85 if world.light_on else 0.15,
         "ray_distances": [None if math.isinf(d) else round(d, 3) for d in rays],
@@ -388,6 +443,28 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     """Integrate one tick from decoder commands. Returns flight state label."""
     world.time += dt
     world.tick += 1
+    if world.moving_dot:
+        # Fixed-step stimulus motion (dt is the caller's fixed
+        # 1/18 s in live/replay mode); bounce inside the meadow.
+        if world.moving_dot_turn:
+            a = world.moving_dot_turn * dt
+            vx, vz = world.moving_dot_vel[0], world.moving_dot_vel[2]
+            world.moving_dot_vel[0] = vx * math.cos(a) - vz * math.sin(a)
+            world.moving_dot_vel[2] = vx * math.sin(a) + vz * math.cos(a)
+        world.moving_dot = [world.moving_dot[i]
+                            + world.moving_dot_vel[i] * dt
+                            for i in range(3)]
+        for axis in (0, 2):
+            if abs(world.moving_dot[axis]) > WORLD_RADIUS - 4:
+                world.moving_dot[axis] = math.copysign(
+                    WORLD_RADIUS - 4, world.moving_dot[axis])
+                world.moving_dot_vel[axis] *= -1
+        world.moving_dot[1] = _clamp(
+            world.moving_dot[1],
+            terrain_height(world.moving_dot[0],
+                           world.moving_dot[2]) + 0.4,
+            terrain_height(world.moving_dot[0],
+                           world.moving_dot[2]) + 4.0)
     if world.landed:
         world.wing_speed = 0.06
         world.vel = [0.0, 0.0, 0.0]

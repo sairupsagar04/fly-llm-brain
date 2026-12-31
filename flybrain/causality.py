@@ -121,7 +121,8 @@ def _share(connectome: float, interface: float):
 def causality_payload(*, tick, state, mode, brain_source, sensory,
                       channels, conn, final, components, commands,
                       commands_raw, gf_cut,
-                      pure_connectome=False, silenced_ids=()) -> dict:
+                      pure_connectome=False, silenced_ids=(),
+                      gf_silenced_ids=()) -> dict:
     """One tick's sensor -> pool -> component -> command trace."""
     pools = pool_means(conn, final)
     turn = components.get("turn", {})
@@ -135,6 +136,11 @@ def causality_payload(*, tick, state, mode, brain_source, sensory,
         "mode": mode,
         "brain_source": brain_source,
         "gf_cut": bool(gf_cut),
+        "gf_cut_kind": ("DNp01 silenced in graph (activation "
+                        "clamped to 0 every sim step; recurrent "
+                        "effects removed, not readout zeroing)"
+                        if gf_cut else "giant fiber intact"),
+        "gf_silenced_ids": sorted(gf_silenced_ids or ()),
         "pure_connectome": bool(pure_connectome),
         "steering_mode": components.get("steering_mode"),
         "silenced_ids": sorted(silenced_ids or ()),
@@ -433,7 +439,7 @@ class TrialRunner:
                     True,
                     f"escape crossed {RESPONSE_THRESHOLDS['threat_escape']} "
                     f"in {self._response_latency_ticks} ticks "
-                    f"(GF {'cut' if self._gf_cut else 'intact'}; peak "
+                    f"(GF {'cut: DNp01 silenced in graph' if self._gf_cut else 'intact'}; peak "
                     f"connectome {self._peak.get('escape_connectome', 0):.3f}, "
                     f"interface {self._peak.get('escape_interface', 0):.3f})",
                     world, sensory, commands, causality)
@@ -443,7 +449,7 @@ class TrialRunner:
                     f"threat expired with no escape response; peak "
                     f"looming {self._peak.get('looming', 0):.2f}, peak "
                     f"escape {self._peak.get('escape', 0):.2f} "
-                    f"(GF {'cut' if self._gf_cut else 'intact'})",
+                    f"(GF {'cut: DNp01 silenced in graph' if self._gf_cut else 'intact'})",
                     world, sensory, commands, causality)
         elif self.kind == "obstacle":
             target = next((o for o in world.obstacles

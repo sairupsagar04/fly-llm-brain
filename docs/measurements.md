@@ -12,6 +12,15 @@ biological constant. The short summary table lives in the
 [README](../README.md); calibration source of truth is
 `flybrain/decoder.py:calibration_info()` and `/health`.
 
+> **Round-2 superseded notices (2026-12-31):** (1) Any
+> real-vs-shuffled numbers in this log are **SUPERSEDED** pending
+> the backend track's null-model rerun (`docs/null-models.md`) —
+> do not quote them. (2) Giant-fiber "cut" numbers measured with
+> DNp01 *readout zeroing* predate true in-graph silencing in the
+> live session/escape mission; the offline sweep path is being
+> reconciled by the backend track. Live-cut behaviour now: DNp01
+> activation clamped to 0 every step, recurrent effects removed.
+
 ## Origin note (former README intro)
 
 Local LLM (Ollama, `qwen2.5-coder:3b`) + Drosophila connectome graph simulation.

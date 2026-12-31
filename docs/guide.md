@@ -208,10 +208,18 @@ labelled browser fallback with LLM offline (no fabricated reasoning).
 
 Runs without the laptop: frontend on Vercel, connectome backend on
 Render free tier, LLM translator on the Inferway free lane
-(OpenAI-compatible `https://api.inferway.ai/v1`, default model
-`qwen/qwen4-35b-a3b-uncensored` — a free-tier Qwen model; other
-catalogue models are pay-as-you-go, so keep the key set to
-"Free tier only" in the Inferway console). The connectome, strict
+(OpenAI-compatible `https://api.inferway.ai/v1`). Round-2
+critique: the previously configured model was an "uncensored"
+variant — unnecessary for scenario translation/explanation in a
+public science demo. `render.yaml` no longer names it; no verified
+non-uncensored free-tier model id is known to this repo, so Arc
+must set `INFERWAY_MODEL` in the Render dashboard to a current
+non-uncensored free-tier id from the Inferway console (keep the
+key set to "Free tier only"; other catalogue models may be
+pay-as-you-go). Until that dashboard value is changed, the hosted
+service keeps its existing env value, and
+`flybrain/llm_provider.py`'s built-in default still names the old
+model if the env var is unset. The connectome, strict
 sensory schema and labelled fallbacks are identical to local mode;
 only the translator endpoint changes. `/health` reports
 `llm_provider` + `llm_status` honestly — no key or a dead key means
@@ -245,3 +253,38 @@ Local mode is unchanged: no env vars = Ollama
 `qwen2.5-coder:3b` on `localhost:11434`. `LLM_PROVIDER=inferway`
 with `INFERWAY_API_KEY` in your shell env also works locally for
 testing; `LLM_PROVIDER=none` forces connectome-only.
+
+## Round 2 (2026-12-31): true GF silencing, conflict/chase, replay
+
+- **Giant-fiber cut is graph-level silencing.** `set_gf_cut` clamps
+  the DNp01 neurons' activation to 0 on every sim step (merged with
+  the user's own `silenced_ids`; restoring GF never un-silences user
+  picks). Recurrent/downstream effects are therefore removed — this
+  replaced the old readout-pool zeroing in the live session and in
+  the escape mission (`desired_gf_cut`). Payloads carry
+  `gf_silenced_ids`, `user_silenced_ids` and
+  `effective_silenced_ids`. Note: the offline giant-fiber sweep in
+  `flybrain/experiment.py` is a separate code path (backend track);
+  check its label before quoting sweep numbers against live cuts.
+- **Conflict mission** (`start_mission: conflict`): sugar and a
+  looming predator appear simultaneously; metrics log the measured
+  `choice`/`chosen` (`escape` vs `feed`), `choice_at_s`, peak escape
+  command, peak feeding, looming/odor and displacement. Escape =
+  success, feeding despite the predator = measured failure, timeout
+  = neither. Nothing scripts the decision.
+- **Chase mission** (`start_mission: chase`): a moving dot drives
+  vision channels only (no odor/looming). The client may move it
+  live with WS `set_moving_dot {pos, vel}` (`clear_moving_dot`
+  removes it); catch = within 0.6 m. Frontend rendering of the dot
+  is the frontend track's job; the server payload carries
+  `world.moving_dot`.
+- **Share/replay:** sim dt is fixed at 1/18 s regardless of wall
+  clock or caller dt. WS `set_seed`, `export_session`
+  (`format: json|csv`) and `import_session {bundle}`, plus
+  `GET /session/export?format=json|csv`, carry seed / scenario /
+  brain / mode / `data_hash` (SHA-256 of extract files) / `git_sha`
+  (env `GIT_SHA`/`RENDER_GIT_COMMIT`, else local git, else honestly
+  `unknown-not-a-git-checkout`). CSV exports carry the same fields
+  as `# key=value` header lines and per-row columns. Import warns on
+  brain/data/git mismatch instead of hiding it; brain state restarts
+  from rest on import (warm-up applies), stated in the bundle.

@@ -23,6 +23,11 @@ Contract:
   the tick loop never waits on Ollama. Latest result rides subsequent
   ticks. If the LLM provider (Ollama local / Inferway hosted) is unreachable, llm.status="offline" and the UI
   shows "LLM offline -- connectome running directly" (no fake text).
+- Replay/share: fixed dt=1/18 always; WS set_seed/export_session
+  (json|csv)/import_session + GET /session/export carry seed/
+  scenario/brain/mode/data_hash/git_sha. GF cut silences DNp01
+  in-graph (merged with user silenced set). Conflict + chase
+  missions; client moves the chase dot via set_moving_dot.
 - Pure-connectome toggle: WS {type: set_pure_connectome, on} disables
   ALL interface steering terms (odor/vision/looming/taste/learning);
   payload exposes pure_connectome, steering_mode and command_shares.
@@ -52,7 +57,7 @@ Contract:
   bounded ``events`` log (placements/mode/clear/reset, tick+text).
   Mutations include ``clear_objects`` (foods/obstacles/threat).
 """
-import argparse, asyncio, os, time
+import argparse, asyncio, csv, hashlib, io, os, subprocess, time
 from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
@@ -83,6 +88,61 @@ from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
 
 ROOT = Path(__file__).resolve().parent.parent
 TICK_HZ = 18
+# Fixed-step replay (round 2): simulation dt is ALWAYS 1/18 s,
+# regardless of wall-clock jitter or a caller-supplied dt. The WS
+# loop sleeps to pace delivery; it never stretches sim time.
+FIXED_DT = 1.0 / TICK_HZ
+DEFAULT_SEED = 11
+_DATA_HASH_CACHE: dict = {}
+
+
+def git_sha() -> str:
+    """Best-effort code revision for export provenance.
+
+    Env first (Render sets RENDER_GIT_COMMIT; GIT_SHA for other
+    hosts), then a local git checkout. Unknown is reported as
+    unknown -- never invented.
+    """
+    for key in ("GIT_SHA", "RENDER_GIT_COMMIT"):
+        v = os.environ.get(key, "").strip()
+        if v:
+            return v
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=2)
+        sha = out.stdout.strip()
+        if out.returncode == 0 and sha:
+            return sha
+    except Exception:
+        pass
+    return "unknown-not-a-git-checkout"
+
+
+def data_hash(brain_source: str) -> str:
+    """SHA-256 over the loaded extract files for this brain.
+
+    Covers neurons + connections (+ provenance) so a replay
+    bundle can prove it ran on the same data. Cached; missing
+    files hash as their absence, labelled in the digest input.
+    """
+    if brain_source in _DATA_HASH_CACHE:
+        return _DATA_HASH_CACHE[brain_source]
+    dirs = {"malecns": "data-malecns", "flywire": "data-flywire"}
+    folder = ROOT / dirs.get(brain_source, "data")
+    h = hashlib.sha256()
+    h.update(brain_source.encode())
+    for name in ("neurons.json", "connections.csv",
+                 "connections.csv.gz.b64", "provenance.json"):
+        f = folder / name
+        h.update(name.encode())
+        if f.exists():
+            h.update(f.read_bytes())
+        else:
+            h.update(b"<absent>")
+    digest = h.hexdigest()
+    _DATA_HASH_CACHE[brain_source] = digest
+    return digest
 # Last LLM fallback reason across sessions, surfaced in /health so a
 # template_fallback_not_llm is diagnosable without a live WS session
 # (fix A: previously the reason was discarded entirely). Enum-like
@@ -362,8 +422,20 @@ def health_payload(conn, client, llm_available, normalize="post",
         "tick_hz": TICK_HZ,
         "modes": ["connectome_rate", "connectome_spiking"],
         "giant_fiber": {"neurons": gf_neuron_ids(conn),
-                        "ablation": "set_gf_cut zeroes DNp01 readout; "
+                        "ablation": "set_gf_cut silences DNp01 in "
+                                    "the graph (activation clamped "
+                                    "to 0 every sim step, merged "
+                                    "with the user silenced set; "
+                                    "recurrent effects removed, "
+                                    "not readout zeroing); "
                                     "interface term unchanged/labelled"},
+        "replay": {"fixed_dt_s": FIXED_DT, "tick_hz": TICK_HZ,
+                   "default_seed": DEFAULT_SEED,
+                   "data_hash": data_hash(brain_source),
+                   "git_sha": git_sha(),
+                   "export": "WS export_session / GET "
+                             "/session/export; import via WS "
+                             "import_session"},
         "pure_connectome": pure_connectome_info(),
         "neuron_tools": neuron_tools_info(),
         "shuffle_bench": shuffle_bench_state(brain_source),
@@ -382,7 +454,10 @@ class Session:
                  tick_stats: TickStats | None = None):
         self.conn = conn
         self.client = client
-        self.world = World.fresh()
+        self.seed = DEFAULT_SEED
+        self.scenario = "free_roam"
+        self._export_requested = None  # None | 'json' | 'csv'
+        self.world = World.fresh(seed=self.seed)
         self.mode = "connectome_rate"
         self.paused = False
         # Phase 0/1 instrumentation + persistent brain state. ``seq``
@@ -423,8 +498,11 @@ class Session:
         # so a long session cannot grow the payload without limit.
         self.events: deque = deque(maxlen=50)
         # Giant-fiber ablation toggle (live) + experiment result.
-        # gf_cut zeroes the DNp01 readout before decoding; the
-        # labelled interface looming term is unchanged.
+        # Round 2 true silencing: gf_cut clamps the DNp01 neurons
+        # themselves to 0 every sim step (merged into the silenced
+        # set passed to propagation), so their recurrent/downstream
+        # effects are gone -- not merely a zeroed readout pool.
+        # The labelled interface looming term is unchanged.
         self.gf_cut = False
         self.experiment: dict = {"status": "idle", "result": None,
                                  "error": None}
@@ -447,7 +525,9 @@ class Session:
         # payload shares show it instead of hiding it.
         self.pure_connectome = False
         # Graph-level neuron silencing (activation zeroed every
-        # sim step; stronger than gf_cut readout zeroing).
+        # sim step). gf_cut DNp01 ids are merged into this set at
+        # propagation time; this field stays the USER's own set so
+        # restoring the giant fiber never un-silences user picks.
         self.silenced_ids: set = set()
         # Neuron inspect/search results ride tick payloads (the WS
         # is a stream; there is no separate response channel).
@@ -460,6 +540,158 @@ class Session:
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
                             "text": text})
+
+    def gf_silenced_ids(self) -> list:
+        """DNp01 ids clamped by gf_cut (empty when intact)."""
+        return gf_neuron_ids(self.conn) if self.gf_cut else []
+
+    def effective_silenced_ids(self) -> list:
+        """User silenced set merged with GF-cut DNp01 silencing."""
+        return sorted(set(self.silenced_ids)
+                      | set(self.gf_silenced_ids()))
+
+    def provenance(self) -> dict:
+        """Stamp carried by every export (JSON + CSV)."""
+        return {"seed": self.seed, "scenario": self.scenario,
+                "brain": self.brain_source, "mode": self.mode,
+                "data_hash": data_hash(self.brain_source),
+                "git_sha": git_sha(), "fixed_dt_s": FIXED_DT,
+                "tick": self.world.tick, "gf_cut": self.gf_cut,
+                "pure_connectome": self.pure_connectome}
+
+    def export_session(self) -> dict:
+        """Share/replay bundle: seed/scenario/brain/mode + world.
+
+        Re-importing on the same data hash + code revision and
+        stepping fixed dt reproduces the run's stimulus layout;
+        brain-state vectors are deliberately not bundled (a replay
+        starts from rest, like a reset, and says so).
+        """
+        w = self.world
+        return {
+            "format": "fly-llm-brain-session/v1",
+            **self.provenance(),
+            "silenced_ids": sorted(self.silenced_ids),
+            "gf_silenced_ids": self.gf_silenced_ids(),
+            "world": {
+                "pos": list(w.pos), "heading": w.heading,
+                "light_on": w.light_on,
+                "foods": [{"pos": list(f.pos),
+                           "kind": getattr(f, "kind", "sugar")}
+                          for f in w.foods],
+                "obstacles": [{"pos": list(o.pos),
+                               "radius": o.radius,
+                               "height": o.height, "kind": o.kind}
+                              for o in w.obstacles],
+                "threat": list(w.threat) if w.threat else None,
+                "moving_dot": (list(w.moving_dot)
+                               if w.moving_dot else None),
+                "moving_dot_vel": list(w.moving_dot_vel),
+            },
+            "mission": self.mission.mission_id,
+            "trial": {"kind": self.trial.kind,
+                      "seed": self.trial.seed},
+            "events": list(self.events),
+            "replay_note": "fixed dt=1/18; brain state restarts "
+                           "from rest on import (warm-up applies)",
+        }
+
+    def export_csv(self) -> str:
+        """CSV export; provenance rides as #-comment header lines
+        so the file is self-describing without breaking parsers
+        that skip comments, plus a provenance row in the body."""
+        prov = self.provenance()
+        buf = io.StringIO()
+        for k in ("seed", "scenario", "brain", "mode",
+                  "data_hash", "git_sha", "fixed_dt_s"):
+            buf.write(f"# {k}={prov[k]}\n")
+        writer = csv.writer(buf)
+        writer.writerow(["kind", "tick", "type", "text",
+                         "seed", "brain", "mode", "data_hash",
+                         "git_sha"])
+        writer.writerow(["provenance", prov["tick"], "export", "",
+                         prov["seed"], prov["brain"], prov["mode"],
+                         prov["data_hash"], prov["git_sha"]])
+        for e in self.events:
+            writer.writerow(["event", e.get("tick"), e.get("type"),
+                             e.get("text"), prov["seed"],
+                             prov["brain"], prov["mode"],
+                             prov["data_hash"], prov["git_sha"]])
+        return buf.getvalue()
+
+    def import_session(self, bundle) -> list:
+        """Adopt an export bundle. Returns honesty warnings.
+
+        Brain/data mismatches are warned, not hidden: this session
+        cannot swap its loaded connectome, so it keeps its brain
+        and says the replay is not on identical data/code.
+        """
+        warnings = []
+        if not isinstance(bundle, dict) or \
+                bundle.get("format") != "fly-llm-brain-session/v1":
+            return ["not a fly-llm-brain-session/v1 bundle; "
+                    "nothing imported"]
+        if bundle.get("brain") not in (None, self.brain_source):
+            warnings.append(
+                f"bundle brain {bundle.get('brain')!r} != session "
+                f"brain {self.brain_source!r}; keeping session brain")
+        if bundle.get("data_hash") not in (
+                None, data_hash(self.brain_source)):
+            warnings.append("data_hash mismatch: replay is not on "
+                            "identical extract data")
+        if bundle.get("git_sha") not in (None, git_sha()):
+            warnings.append("git_sha differs from running code; "
+                            "behaviour may differ")
+        try:
+            self.seed = int(bundle.get("seed", DEFAULT_SEED))
+        except (TypeError, ValueError):
+            self.seed = DEFAULT_SEED
+            warnings.append("bad seed in bundle; using default")
+        self.scenario = str(bundle.get("scenario") or "imported")
+        mode = bundle.get("mode")
+        if mode in ("connectome_rate", "connectome_spiking"):
+            self.mode = mode
+        self.gf_cut = bool(bundle.get("gf_cut", False))
+        self.pure_connectome = bool(
+            bundle.get("pure_connectome", False))
+        try:
+            self.silenced_ids = set(validate_silenced(
+                self.conn, bundle.get("silenced_ids") or []))
+        except KeyError as exc:
+            warnings.append(f"silenced ids rejected ({exc}); "
+                            "keeping previous set")
+        spec = bundle.get("world") or {}
+        w = World.fresh(seed=self.seed)
+        w.pos = [float(v) for v in (spec.get("pos")
+                                    or [0.0, 1.6, 6.0])][:3]
+        w.heading = float(spec.get("heading", 0.3))
+        w.light_on = bool(spec.get("light_on", True))
+        w.foods, w.obstacles = [], []
+        for f in spec.get("foods") or []:
+            w.next_id += 1
+            w.foods.append(Food(w.next_id,
+                                [float(v) for v in f["pos"]][:3],
+                                str(f.get("kind", "sugar"))))
+        for o in spec.get("obstacles") or []:
+            w.next_id += 1
+            w.obstacles.append(Obstacle(
+                w.next_id, [float(v) for v in o["pos"]][:3],
+                float(o.get("radius", 0.6)),
+                float(o.get("height", 1.15)),
+                str(o.get("kind", "rock"))))
+        w.threat = ([float(v) for v in spec["threat"]][:3]
+                    if spec.get("threat") else None)
+        w.threat_until = 999.0 if w.threat else 0.0
+        w.moving_dot = ([float(v) for v in spec["moving_dot"]][:3]
+                        if spec.get("moving_dot") else None)
+        w.moving_dot_vel = [float(v) for v in
+                            (spec.get("moving_dot_vel")
+                             or [0, 0, 0])][:3]
+        self.world = w
+        self.mission.stop(); self.trial.stop()
+        self.scenario_channels = {}
+        self._reset_brain_state()
+        return warnings
 
     def _reset_brain_state(self):
         """Drop carried connectome + filter state (reset / mode change)."""
@@ -516,7 +748,8 @@ class Session:
                 "clear_objects",
                 f"cleared objects: {cleared['foods']} food, "
                 f"{cleared['obstacles']} obstacles, "
-                f"{cleared['threat']} threat")
+                f"{cleared['threat']} threat, "
+                f"{cleared.get('moving_dot', 0)} moving dot")
         elif t == "spawn_threat":
             at = msg.get("pos")
             clamped = False
@@ -557,7 +790,10 @@ class Session:
                             "paused" if self.paused else "resumed")
         elif t == "reset":
             keep = (w.obstacles, w.foods, w.light_on)
-            self.world = World.fresh()
+            if isinstance(msg.get("seed"), int):
+                self.seed = int(msg["seed"])
+            self.scenario = "free_roam"
+            self.world = World.fresh(seed=self.seed)
             self.world.obstacles, self.world.foods, self.world.light_on = keep
             self.scenario_channels = {}
             self.mission.stop()
@@ -591,11 +827,61 @@ class Session:
                     f"backend stays {self.mode}")
         elif t == "set_gf_cut":
             self.gf_cut = bool(msg.get("cut", True))
-            self._log_event("set_gf_cut",
-                            "giant fiber CUT (DNp01 readout zeroed; "
-                            "interface term unchanged)"
-                            if self.gf_cut else
-                            "giant fiber restored (DNp01 intact)")
+            self._log_event(
+                "set_gf_cut",
+                "giant fiber CUT (DNp01 silenced in graph: "
+                "activation clamped to 0 every sim step, merged "
+                "with user silenced set; recurrent effects "
+                "removed; interface term unchanged)"
+                if self.gf_cut else
+                "giant fiber restored (DNp01 intact; user "
+                "silenced set unchanged)")
+        elif t == "set_seed":
+            try:
+                self.seed = int(msg.get("seed", DEFAULT_SEED))
+            except (TypeError, ValueError):
+                self._log_event("set_seed", "bad seed ignored")
+            else:
+                self.world.reseed(self.seed)
+                self._log_event(
+                    "set_seed",
+                    f"replay seed -> {self.seed} (fixed dt=1/18)")
+        elif t == "export_session":
+            self._export_requested = (
+                "csv" if str(msg.get("format", "json")).lower()
+                == "csv" else "json")
+            self._log_event(
+                "export_session",
+                f"session export ({self._export_requested}) "
+                f"seed={self.seed} scenario={self.scenario} "
+                f"brain={self.brain_source} mode={self.mode} "
+                f"data_hash={data_hash(self.brain_source)[:12]}… "
+                f"git_sha={git_sha()}")
+        elif t == "import_session":
+            warnings = self.import_session(msg.get("bundle"))
+            self._log_event(
+                "import_session",
+                f"session imported seed={self.seed} "
+                f"scenario={self.scenario}"
+                + (f"; warnings: {'; '.join(warnings)}"
+                   if warnings else "; provenance matches"))
+        elif t in ("set_moving_dot", "move_dot"):
+            # Client stimulus for chase: viewer moves the dot
+            # (pointer/touch); server sensing + scoring unchanged.
+            at = msg.get("pos") or [0, 1.7, 0]
+            w.moving_dot = [float(at[0]), float(at[1]),
+                            float(at[2])]
+            vel = msg.get("vel") or [0, 0, 0]
+            w.moving_dot_vel = [float(vel[0]), float(vel[1]),
+                                float(vel[2])]
+            self._log_event(
+                "set_moving_dot",
+                f"moving dot at ({w.moving_dot[0]:.1f}, "
+                f"{w.moving_dot[2]:.1f}) vel={w.moving_dot_vel}")
+        elif t == "clear_moving_dot":
+            w.moving_dot = None
+            w.moving_dot_vel = [0.0, 0.0, 0.0]
+            self._log_event("clear_moving_dot", "moving dot cleared")
         elif t == "run_gf_experiment":
             self.trigger_gf_experiment(
                 trials_per_cell=msg.get("trials_per_cell", 6))
@@ -603,6 +889,7 @@ class Session:
             # Viewer-placed trial: exact position honoured (no
             # threat pull-in clamp), outcome measured honestly.
             self.mission.stop()
+            self.scenario = f"trial:{msg.get('kind', '')}"
             line = self.trial.start(
                 w, str(msg.get("kind", "")), msg.get("pos"),
                 gf_cut=self.gf_cut)
@@ -613,7 +900,10 @@ class Session:
             import random as _random
             seed = msg.get("seed")
             if not isinstance(seed, int):
-                seed = _random.randrange(1_000_000)
+                # Deterministic by default: derive from the
+                # session replay seed, never wall-clock random.
+                seed = self.seed
+            self.scenario = f"random_trial:{seed}"
             line = self.trial.start(
                 w, "", None, randomise=True, seed=seed,
                 gf_cut=self.gf_cut)
@@ -623,7 +913,8 @@ class Session:
             self._log_event("trial", "trial stopped")
         elif t == "start_mission":
             mid = str(msg.get("mission", ""))
-            world = self.mission.start(mid)
+            world = self.mission.start(mid, seed=self.seed)
+            self.scenario = f"mission:{mid}"
             if world is None:
                 self._log_event("mission",
                                 f"unknown mission {mid!r} ignored")
@@ -962,7 +1253,10 @@ class Session:
 
     _last_motor: dict = {}
 
-    def tick(self, dt: float) -> dict:
+    def tick(self, dt: float | None = None) -> dict:
+        # Fixed-step: caller/wall dt is pacing only. Sim time
+        # advances exactly 1/18 s per tick so replays match.
+        dt = FIXED_DT
         tick_started = time.perf_counter()
         while not self.mutations.empty():
             self.apply(self.mutations.get_nowait())
@@ -984,7 +1278,7 @@ class Session:
         # At 1.0 looming inhibits the escape pool and spiking DNp01
         # never spikes; at 0.6 cruise bias ~0 and escape responds.
         warmup_steps = 0
-        silenced = sorted(self.silenced_ids)
+        silenced = self.effective_silenced_ids()
         if self.mode == "connectome_spiking":
             state_carried = self._spike_state is not None
             if not state_carried:
@@ -1038,20 +1332,12 @@ class Session:
         # kept as motor_raw audit. decode_calibrated splits every
         # command into connectome vs labelled interface components.
         motor_raw = sim.motor_readout(self.conn)
+        # No readout zeroing: when gf_cut, DNp01 was silenced
+        # inside propagation above, so population/side readouts
+        # already reflect the graph-level ablation (including
+        # recurrent effects). Interface terms are untouched.
         motor_population = sim.motor_population_readout(self.conn)
-        if self.gf_cut:
-            # Ablation: DNp01 output zeroed pre-decoder. Interface
-            # terms in decode_calibrated are untouched, so the
-            # component split shows exactly what was removed.
-            motor_population = {**motor_population, "escape_jump": 0.0}
         motor_by_side = sim.motor_population_by_side(self.conn)
-        if self.gf_cut:
-            # The evoked composite turn readout uses the DNp01 side
-            # difference; cutting the giant fiber must zero that
-            # too, or the ablation would leak through the decoder.
-            motor_by_side = {**motor_by_side,
-                             "escape_jump:left": 0.0,
-                             "escape_jump:right": 0.0}
         self._last_motor = motor_raw
         commands_raw = decode_calibrated(
             motor_population, channels,
@@ -1102,7 +1388,8 @@ class Session:
             components=commands_raw["components"], commands=commands,
             commands_raw=commands_raw, gf_cut=self.gf_cut,
             pure_connectome=self.pure_connectome,
-            silenced_ids=silenced)
+            silenced_ids=silenced,
+            gf_silenced_ids=self.gf_silenced_ids())
         if not self.paused:
             self.trial.update(w, sensory, commands, state,
                               causality, dt)
@@ -1150,7 +1437,7 @@ class Session:
                     self.conn.index[self._inspect_id]]), 6),
                 "activity_tick": w.tick,
                 "contributions_tick": self._inspect_tick,
-                "silenced": self._inspect_id in self.silenced_ids}
+                "silenced": self._inspect_id in silenced}
         # Exact snapshot Explain cites (Phase 3 grounding): the same
         # 8 panel sensors + commands + components the UI shows.
         self._last_snapshot = {
@@ -1178,7 +1465,8 @@ class Session:
                     "rot": [round(w.pitch, 3), round(w.heading, 3),
                             round(w.roll, 3)],
                     "wing_speed": round(w.wing_speed, 3)},
-            "sensory": {k: (v if isinstance(v, list) else round(v, 4))
+            "sensory": {k: (v if isinstance(v, list) or v is None
+                            else round(v, 4))
                         for k, v in sensory.items()},
             "motor": {k: round(commands[k], 4) for k in
                       ("left_turn", "right_turn", "thrust", "escape",
@@ -1192,6 +1480,12 @@ class Session:
                                    "gf_cut": self.gf_cut,
                                    "silenced_ids": silenced},
             "gf_cut": self.gf_cut,
+            "gf_cut_kind": ("DNp01 silenced in graph"
+                            if self.gf_cut else "intact"),
+            "gf_silenced_ids": self.gf_silenced_ids(),
+            "user_silenced_ids": sorted(self.silenced_ids),
+            "effective_silenced_ids": silenced,
+            "replay": self.provenance(),
             "pure_connectome": self.pure_connectome,
             "steering_mode": commands_raw["steering_mode"],
             "command_shares": commands_raw["shares"],
@@ -1235,6 +1529,8 @@ class Session:
                            "kind": getattr(f, "kind", "sugar")}
                           for f in w.foods],
                 "threat": w.threat if w.time < w.threat_until else None,
+                "moving_dot": w.moving_dot,
+                "moving_dot_vel": list(w.moving_dot_vel),
                 "light_on": w.light_on,
                 "counts": w.object_counts(),
             },
@@ -1243,6 +1539,19 @@ class Session:
         # assembly; excludes WS serialisation/send). Recorded into the
         # shared TickStats that /health reports as last/avg/max.
         tick_ms = (time.perf_counter() - tick_started) * 1000.0
+        if self._export_requested == "json":
+            payload["session_export"] = self.export_session()
+        elif self._export_requested == "csv":
+            payload["session_export_csv"] = self.export_csv()
+            payload["session_export"] = self.export_session()
+        self._export_requested = None
+        # Stamp experiment/shuffle JSON payloads with provenance
+        # (copies -- cached results are never mutated).
+        if isinstance(payload.get("experiment"), dict) and \
+                payload["experiment"].get("result") is not None:
+            payload["experiment"] = {
+                **payload["experiment"],
+                "provenance": self.provenance()}
         payload["tick_ms"] = round(tick_ms, 3)
         self.tick_stats.record(tick_ms)
         return payload
@@ -1292,7 +1601,9 @@ def create_app(connections=None, neurons=None, source_label=None,
     resume_state: dict = {"world": None, "mode": None, "seq": 0,
                           "gf_cut": False, "at": 0.0, "mission": None,
                           "pure_connectome": False,
-                          "silenced_ids": set()}
+                          "silenced_ids": set(),
+                          "seed": DEFAULT_SEED,
+                          "scenario": "free_roam"}
     # Last WS session, for GET /neuron activity (read-only).
     app_state: dict = {"session": None}
     def _precompute_gf():
@@ -1351,6 +1662,20 @@ def create_app(connections=None, neurons=None, source_label=None,
             silenced_ids=session.silenced_ids if session else (),
             limit=limit)
 
+    @app.get("/session/export")
+    async def session_export(format: str = "json"):
+        from fastapi.responses import JSONResponse, PlainTextResponse
+        session = app_state.get("session")
+        if session is None:
+            return JSONResponse(
+                {"error": "no_live_session",
+                 "note": "connect via WS first, or use WS "
+                         "export_session"}, status_code=409)
+        if format.lower() == "csv":
+            return PlainTextResponse(
+                session.export_csv(), media_type="text/csv")
+        return session.export_session()
+
     @app.get("/shuffle_bench")
     async def shuffle_bench_get(seeds: int = 20):
         # Cached full result when done; otherwise starts the
@@ -1360,7 +1685,15 @@ def create_app(connections=None, neurons=None, source_label=None,
         cached = _SHUFFLE_RESULT_CACHE.get(
             (spec["brain_source"], seeds))
         if cached is not None:
-            return {"status": "done", "result": cached}
+            return {"status": "done", "result": cached,
+                    "provenance": {
+                        "brain": spec["brain_source"],
+                        "mode": "pure_decode_shuffle_bench",
+                        "seed": seeds,
+                        "data_hash": data_hash(
+                            spec["brain_source"]),
+                        "git_sha": git_sha(),
+                        "fixed_dt_s": FIXED_DT}}
         return trigger_shuffle_bench(conn, spec["brain_source"],
                                      seeds=seeds)
 
@@ -1382,6 +1715,9 @@ def create_app(connections=None, neurons=None, source_label=None,
                 "pure_connectome", False)
             session.silenced_ids = set(resume_state.get(
                 "silenced_ids") or ())
+            session.seed = resume_state.get("seed", DEFAULT_SEED)
+            session.scenario = resume_state.get(
+                "scenario", "free_roam")
             if resume_state.get("mission") is not None:
                 session.mission = resume_state["mission"]
             resume_state["world"] = None
@@ -1417,6 +1753,8 @@ def create_app(connections=None, neurons=None, source_label=None,
                                 mission=session.mission,
                                 pure_connectome=session.pure_connectome,
                                 silenced_ids=set(session.silenced_ids),
+                                seed=session.seed,
+                                scenario=session.scenario,
                                 at=time.monotonic())
             recv_task.cancel()
             if session._llm_task:

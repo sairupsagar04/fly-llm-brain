@@ -294,6 +294,51 @@ MALECNS_TURN_CALIBRATION = {
 }
 
 
+# DNa01 vs DNa02 single-type turn readout candidates (2026-12-31,
+# LC10a path audit, docs/lc10-path-audit.md). The shipped MaleCNS
+# turn readout is the evoked composite above (DNa01+DNa02 pooled
+# as turn_left/right + walk + escape-side). The audit found the
+# LC10a -> AOTU025 (ipsilateral, excitatory) + LC10a -> AOTU019
+# (GABAergic, contralateral inhibition) pathway terminates
+# overwhelmingly on DNa02, not DNa01: direct LC10a pool injection
+# (labelled interface sensory mapping -- LC10a is not driven by
+# the vision channels in this extract) evokes DNa02 R-L
+# lateralisation ~0.071 vs DNa01 ~0.005. DNa02 R-L is therefore
+# the primary *pursuit* readout candidate and DNa01 the control
+# candidate, available opt-in via
+# decode_calibrated(turn_readout="dna02"|"dna01",
+# named_populations={"DNa02:left":..., "DNa02:right":...}).
+# It is NOT the default: on vision/odor channel stimuli DNa02 R-L
+# evoked deltas are tiny/wrong-signed (vision lateralisation
+# evoked ~-0.003, odor ~0), so replacing the composite would
+# degrade general steering. Adoption rule + held-out seeded
+# evaluation: docs/lc10-path-audit.md. Baselines/gain are
+# interface calibration, not biology; gain 5.0 for both types so
+# the comparison is not gain-tuned per candidate (LC10 dot turn
+# then reads ~-/+0.35 for DNa02, ~-/+0.03 for DNa01).
+DNA_CANDIDATE_CALIBRATION = {
+    "kind": "measured_cruise_baseline_single_type_readout_"
+            "interface_calibration_not_biology",
+    "gain": 5.0,
+    "baseline_right_minus_left": {
+        "rate": {"DNa02": -0.01184, "DNa01": 0.00461},
+        # Spiking baselines unmeasured: 0.0 is a stated placeholder,
+        # not a measurement; do not use dna readouts in spiking
+        # mode for quantitative claims until re-derived.
+        "spiking": {"DNa02": 0.0, "DNa01": 0.0},
+    },
+    "formula": "turn_connectome = 5.0 * ((type:right - type:left)"
+               " - cruise_baseline_RL[type][mode])",
+    "protocol": "MaleCNS extract, cruise {vision_center: 0.255} "
+                "warm-up 32 steps, sustained condition 40 ticks "
+                "x 4 steps, mean last 10 ticks, inhibitory_gain "
+                "0.6, measured 2026-12-31 (tools/lc10_path_audit.py).",
+    "default": "composite (unchanged); dna02/dna01 are opt-in "
+               "pursuit-readout candidates only",
+}
+TURN_READOUTS = ("composite", "dna02", "dna01")
+
+
 def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
     """Phase 2 calibration constants for /health + tick payload."""
     return {
@@ -311,6 +356,7 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
                 "formula": "escape_connectome = gain * escape_jump "
                            "population mean",
             }),
+        "dna_candidate_readouts": dict(DNA_CANDIDATE_CALIBRATION),
         "turn_calibration": (
             dict(MALECNS_TURN_CALIBRATION)
             if brain_source == "malecns" else {
@@ -390,7 +436,9 @@ def decode_calibrated(population: dict, channels: dict,
                       brain_source: str = "flywire",
                       mode: str = "rate",
                       population_by_side: dict | None = None,
-                      pure_connectome: bool = False) -> dict:
+                      pure_connectome: bool = False,
+                      turn_readout: str = "composite",
+                      named_populations: dict | None = None) -> dict:
     """Population-mean readout + labelled interface terms -> commands.
 
     ``population`` is ``motor_population_readout`` (mean per action);
@@ -412,6 +460,14 @@ def decode_calibrated(population: dict, channels: dict,
     ``connectome_share`` ride the result. Readout calibration
     (gains/baselines) still scales graph output -- see
     ``pure_connectome_info``.
+
+    ``turn_readout="dna02"|"dna01"`` replaces the composite turn
+    connectome component with the single-type R-L readout (see
+    ``DNA_CANDIDATE_CALIBRATION``); it requires
+    ``named_populations`` with ``"DNa02:left"/"DNa02:right"`` (or
+    DNa01) population means and raises without them -- never a
+    silent fallback to the composite, which would mislabel the
+    readout. Default ``"composite"`` is unchanged.
     """
     g = lambda k: float(population.get(k, 0.0) or 0.0)
     ch = lambda k: _clamp(float(channels.get(k, 0.0) or 0.0), 0.0, 1.0)
@@ -419,7 +475,7 @@ def decode_calibrated(population: dict, channels: dict,
 
     # Connectome components: opponent differences of population means.
     turn_conn = gains["turn"] * (g("turn_right") - g("turn_left"))
-    turn_readout = "legacy_dna_population_gain"
+    turn_readout_label = "legacy_dna_population_gain"
     turn_evoked = None
     if brain_source == "malecns" and population_by_side:
         # Evoked composite readout (see MALECNS_TURN_CALIBRATION):
@@ -439,7 +495,29 @@ def decode_calibrated(population: dict, channels: dict,
         }
         turn_evoked = {k: _diffs[k] - _base[k] for k in _diffs}
         turn_conn = sum(_gains[k] * turn_evoked[k] for k in _diffs)
-        turn_readout = "malecns_evoked_composite_dna_walk_escape_side"
+        turn_readout_label = "malecns_evoked_composite_dna_walk_escape_side"
+    if turn_readout not in TURN_READOUTS:
+        raise ValueError(
+            f"turn_readout must be one of {TURN_READOUTS}, "
+            f"got {turn_readout!r}")
+    if turn_readout != "composite":
+        type_name = "DNa02" if turn_readout == "dna02" else "DNa01"
+        named = named_populations or {}
+        missing = [f"{type_name}:{side}" for side in ("left", "right")
+                   if f"{type_name}:{side}" not in named]
+        if missing:
+            raise ValueError(
+                f"turn_readout={turn_readout!r} requires "
+                f"named_populations {missing}; refusing silent "
+                "fallback to composite readout")
+        _mk = "spiking" if "spiking" in str(mode) else "rate"
+        _base = DNA_CANDIDATE_CALIBRATION[
+            "baseline_right_minus_left"][_mk][type_name]
+        _rl = (float(named[f"{type_name}:right"])
+               - float(named[f"{type_name}:left"]))
+        turn_evoked = {type_name: _rl - _base}
+        turn_conn = DNA_CANDIDATE_CALIBRATION["gain"] * (_rl - _base)
+        turn_readout_label = f"single_type_{type_name}_right_minus_left"
     thrust_conn = gains["thrust"] * (g("flight") - g("stop"))
     # MaleCNS: subtract the measured per-mode cruise baseline of the
     # tonically-driven DNp01 pool before scaling (see
@@ -578,7 +656,7 @@ def decode_calibrated(population: dict, channels: dict,
             "interface_disabled_would_be": interface_would_be,
             "turn": {
                 "connectome": turn_conn,
-                "readout": turn_readout,
+                "readout": turn_readout_label,
                 "evoked_deltas": turn_evoked,
                 "interface_odor": turn_odor,
                 "interface_learned": turn_learned,

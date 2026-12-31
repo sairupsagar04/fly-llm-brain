@@ -11,12 +11,18 @@ returns only real matches.
 
 Silencing itself lives in the sim engines
 (``simulate``/``simulate_fast``/``simulate_spiking``
-``silenced_ids=``): activation zeroed every step, so a silenced
-neuron neither fires nor drives downstream. That is a
-graph-level ablation -- stronger than the giant-fiber readout
-zeroing (``gf_cut``), which leaves DNp01 activity in the graph
-and only zeroes its decoder pool. Both stay labelled separately
-in payloads so the two are never conflated.
+``silenced_ids=``): activation clamped to 0 every propagation
+step (and in the carried initial vector / sensory input), so a
+silenced neuron neither fires nor drives downstream. That is a
+graph-level ablation. Two giant-fiber cuts exist and must never
+be conflated: the *experiment* ``gf_cut``
+(``flybrain.experiment.run_giant_fiber_experiment``, since
+2026-12-31) is true silencing -- DNp01 ids passed as
+``silenced_ids`` for warm-up and every trial step, payload
+``ablation.kind == "true_silencing_clamp_in_propagation"``; the
+*live server* ``gf_cut`` toggle is still readout-zeroing only
+(DNp01 activity remains in the graph, its decoder pool is
+zeroed). Payloads label which is which.
 """
 from __future__ import annotations
 
@@ -179,9 +185,13 @@ def neuron_tools_info() -> dict:
                    "id}; WS {type: search_neurons, query}",
         "silence": "WS {type: set_silenced, ids: [...]} / "
                    "{type: silence_neuron, id, silenced: bool} / "
-                   "{type: clear_silenced}; activation zeroed "
-                   "every sim step (graph-level ablation, "
-                   "stronger than gf_cut readout zeroing)",
+                   "{type: clear_silenced}; activation clamped "
+                   "to 0 every propagation step (graph-level "
+                   "ablation; downstream loses the neuron's "
+                   "drive). Experiment gf_cut uses this true "
+                   "silencing for DNp01; live server gf_cut "
+                   "toggle is readout-zeroing only -- labelled "
+                   "separately, never conflated",
         "unknown_ids": "rejected and logged, never silently "
                        "ignored",
     }

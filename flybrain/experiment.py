@@ -2,9 +2,15 @@
 
 Video-extracted feature (30 Dec 2026, ref youtu.be/f9WxXJ2Bw5A):
 looming speed sweep, stimulus->escape latency distribution, and a
-"cut giant fiber" ablation (DNp01 readout zeroed) with the labelled
-interface looming term left unchanged, so the intact-vs-cut delta is
-the connectome contribution only.
+"cut giant fiber" ablation with the labelled interface looming
+term left unchanged, so the intact-vs-cut delta is the connectome
+contribution only. Since 2026-12-31 the cut is TRUE SILENCING:
+DNp01 activation is clamped to 0 in propagation every step
+(``silenced_ids``), including warm-up, so DNp01 neither fires nor
+drives downstream neurons. (Before that it only zeroed the DNp01
+decoder readout pool while DNp01 activity remained in the graph;
+the live server ``gf_cut`` toggle is still readout-zeroing and is
+labelled separately -- do not conflate the two.)
 
 Honesty contract:
 - Latency is reported in sim ticks and sim milliseconds
@@ -19,11 +25,13 @@ Honesty contract:
   identical in intact and cut conditions and is reported per trial,
   so nobody can mistake it for giant-fiber output. The connectome
   does not steer/escape alone in this system.
-- Ablation zeroes the DNp01 (escape_jump) population readout before
-  decoding. On MaleCNS that also removes its tonic cruise drive, so
-  the calibrated connectome escape component goes negative -- that
-  is the honest arithmetic of cutting a tonically active pool, and
-  it is labelled as such.
+- Ablation clamps DNp01 activation to 0 in propagation
+  (``silenced_ids``) for warm-up and every trial step. The decoder
+  therefore reads escape_jump population mean 0 and, on MaleCNS,
+  the calibrated connectome escape component goes negative by the
+  cruise-baseline subtraction -- the honest arithmetic of cutting
+  a tonically active pool, labelled as such. Downstream neurons
+  also lose DNp01 drive, which readout-zeroing did not do.
 """
 from __future__ import annotations
 
@@ -48,18 +56,20 @@ STEPS_PER_TICK = 4
 MAX_TICKS = 72
 
 
-def _simulate(conn, sensory, steps, initial):
+def _simulate(conn, sensory, steps, initial, silenced_ids=None):
     try:
         from .fast import simulate_fast
         return simulate_fast(
             conn, sensory, steps=steps,
             excitatory_gain=EXCITATORY_GAIN,
-            inhibitory_gain=RATE_INHIBITORY_GAIN, initial=initial)
+            inhibitory_gain=RATE_INHIBITORY_GAIN, initial=initial,
+            silenced_ids=silenced_ids)
     except RuntimeError:
         return simulate(
             conn, sensory, steps=steps,
             excitatory_gain=EXCITATORY_GAIN,
-            inhibitory_gain=RATE_INHIBITORY_GAIN, initial=initial)
+            inhibitory_gain=RATE_INHIBITORY_GAIN, initial=initial,
+            silenced_ids=silenced_ids)
 
 
 def gf_neuron_ids(conn) -> list:
@@ -70,20 +80,19 @@ def gf_neuron_ids(conn) -> list:
 def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
     rng = random.Random(seed)
     peak = rng.uniform(0.92, 1.0)
-    # Warm up on cruise, then add modelled trial variation.
+    # True silencing: DNp01 clamped in propagation, warm-up included.
+    silenced = gf_neuron_ids(conn) if gf_cut else None
     warm = _simulate(conn, sensory_from_channels(conn, CRUISE_CHANNELS),
-                     WARMUP_STEPS, None)
+                     WARMUP_STEPS, None, silenced_ids=silenced)
     activation = [v + rng.gauss(0.0, 0.01) for v in warm.final]
+    for nid in silenced or ():
+        activation[conn.index[nid]] = 0.0
     filt = CommandFilter()
     # Seed the filter at cruise so latency is stimulus-driven, not a
     # filter ramp from zero (same convention as the live session's
     # first-tick seeding after warm-up).
     cruise_pop = warm.motor_population_readout(conn)
     cruise_side = warm.motor_population_by_side(conn)
-    if gf_cut:
-        cruise_pop = {**cruise_pop, "escape_jump": 0.0}
-        cruise_side = {**cruise_side, "escape_jump:left": 0.0,
-                       "escape_jump:right": 0.0}
     filt.update(decode_calibrated(cruise_pop, CRUISE_CHANNELS,
                                   brain_source=brain_source,
                                   mode="rate",
@@ -100,14 +109,11 @@ def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
                     "vision_right": 0.8 * looming,
                     "mechanosensory": 0.5 * looming}
         sim = _simulate(conn, sensory_from_channels(conn, channels),
-                        STEPS_PER_TICK, activation)
+                        STEPS_PER_TICK, activation,
+                        silenced_ids=silenced)
         activation = list(sim.final)
         pop = sim.motor_population_readout(conn)
         side = sim.motor_population_by_side(conn)
-        if gf_cut:
-            pop = {**pop, "escape_jump": 0.0}
-            side = {**side, "escape_jump:left": 0.0,
-                    "escape_jump:right": 0.0}
         raw = decode_calibrated(pop, channels,
                                 brain_source=brain_source, mode="rate",
                                 population_by_side=side)
@@ -126,6 +132,8 @@ def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
     return {
         "ramp_ticks": ramp_ticks,
         "condition": "gf_cut" if gf_cut else "gf_intact",
+        "ablation_kind": ("true_silencing_clamp_in_propagation"
+                          if gf_cut else "none"),
         "seed": seed,
         "looming_peak": round(peak, 4),
         "escaped": latency_ticks is not None,
@@ -185,8 +193,9 @@ class _FastEngine:
         self.motor_side_idx = {k: np.asarray(v, dtype=int)
                                for k, v in motor_side.items()}
         self.n = conn.n
-        self._warm = None
-        self._cruise_pop = None
+        self._warm = {}
+        self.gf_idx = np.asarray(
+            [conn.index[i] for i in gf_neuron_ids(conn)], dtype=int)
 
     def _input(self, channels):
         inp = self.np.zeros(self.n)
@@ -197,10 +206,15 @@ class _FastEngine:
                                            max(0.0, min(1.0, v)))
         return inp
 
-    def _step(self, a, inp, steps):
+    def _step(self, a, inp, steps, silenced_idx=None):
         np = self.np
+        if silenced_idx is not None and len(silenced_idx):
+            a = a.copy(); a[silenced_idx] = 0.0
+            inp = inp.copy(); inp[silenced_idx] = 0.0
         for _ in range(steps):
             a = 0.35 * a + 0.65 * np.tanh(1.6 * (inp + self.W @ a))
+            if silenced_idx is not None and len(silenced_idx):
+                a[silenced_idx] = 0.0
         return a
 
     def _pop(self, a):
@@ -211,13 +225,16 @@ class _FastEngine:
         return {k: float(a[idx].mean()) if len(idx) else 0.0
                 for k, idx in self.motor_side_idx.items()}
 
-    def warm(self):
-        if self._warm is None:
+    def warm(self, gf_cut=False):
+        # Separate warm-ups: silenced DNp01 changes the cruise
+        # steady state downstream, not just the decoder pool.
+        if gf_cut not in self._warm:
             inp = self._input(CRUISE_CHANNELS)
-            self._warm = self._step(self.np.zeros(self.n), inp,
-                                    WARMUP_STEPS)
-            self._cruise_pop = self._pop(self._warm)
-        return self._warm, self._cruise_pop
+            sil = self.gf_idx if gf_cut else None
+            warm = self._step(self.np.zeros(self.n), inp,
+                              WARMUP_STEPS, silenced_idx=sil)
+            self._warm[gf_cut] = (warm, self._pop(warm))
+        return self._warm[gf_cut]
 
 
 def _fast_engine(conn):
@@ -234,16 +251,15 @@ def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
     eng = _fast_engine(conn)
     rng = random.Random(seed)
     peak = rng.uniform(0.92, 1.0)
-    warm, cruise_pop = eng.warm()
+    warm, cruise_pop = eng.warm(gf_cut=gf_cut)
     cruise_side = eng._pop_side(warm)
     # Modelled trial variation, paired across intact/cut by seed.
     noise = np.random.default_rng(seed).normal(0.0, 0.01, eng.n)
     activation = warm + noise
+    silenced_idx = eng.gf_idx if gf_cut else None
+    if silenced_idx is not None and len(silenced_idx):
+        activation[silenced_idx] = 0.0
     filt = CommandFilter()
-    if gf_cut:
-        cruise_pop = {**cruise_pop, "escape_jump": 0.0}
-        cruise_side = {**cruise_side, "escape_jump:left": 0.0,
-                       "escape_jump:right": 0.0}
     filt.update(decode_calibrated(cruise_pop, CRUISE_CHANNELS,
                                   brain_source=brain_source,
                                   mode="rate",
@@ -260,13 +276,10 @@ def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
                     "vision_right": 0.8 * looming,
                     "mechanosensory": 0.5 * looming}
         activation = eng._step(activation, eng._input(channels),
-                               STEPS_PER_TICK)
+                               STEPS_PER_TICK,
+                               silenced_idx=silenced_idx)
         pop = eng._pop(activation)
         side = eng._pop_side(activation)
-        if gf_cut:
-            pop = {**pop, "escape_jump": 0.0}
-            side = {**side, "escape_jump:left": 0.0,
-                    "escape_jump:right": 0.0}
         raw = decode_calibrated(pop, channels,
                                 brain_source=brain_source, mode="rate",
                                 population_by_side=side)
@@ -285,6 +298,8 @@ def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
     return {
         "ramp_ticks": ramp_ticks,
         "condition": "gf_cut" if gf_cut else "gf_intact",
+        "ablation_kind": ("true_silencing_clamp_in_propagation"
+                          if gf_cut else "none"),
         "seed": seed,
         "looming_peak": round(peak, 4),
         "escaped": latency_ticks is not None,
@@ -381,12 +396,22 @@ def run_giant_fiber_experiment(conn, brain_source="malecns",
         "kind": "giant_fiber_escape_experiment_modelled",
         "brain_source": brain_source,
         "gf_neurons": gf_neuron_ids(conn),
+        "ablation": {
+            "kind": "true_silencing_clamp_in_propagation",
+            "silenced_ids": gf_neuron_ids(conn),
+            "note": "gf_cut clamps DNp01 activation to 0 every "
+                    "propagation step incl. warm-up (silenced_ids); "
+                    "downstream loses DNp01 drive. Not readout "
+                    "zeroing (the live server gf_cut toggle remains "
+                    "readout-zeroing, labelled separately).",
+        },
         "mode": "connectome_rate",
         "tick_hz": TICK_HZ,
         "escape_threshold": ESCAPE_THRESHOLD,
         "trials_per_cell": trials_per_cell,
         "protocol": "Cruise warm-up, looming ramp to peak 0.92-1.0 "
-                    "over ramp_ticks at 18 Hz; latency = first tick "
+                    "over ramp_ticks at 18 Hz; gf_cut = DNp01 "
+                    "true silencing in propagation; latency = first tick "
                     "filtered escape >= 0.3. Paired seeds intact/cut. "
                     "Modelled trial variation: activation noise "
                     "sd 0.01 + peak jitter. Sim ms = ticks*55.6, "
@@ -512,7 +537,330 @@ def honesty_info(brain_source="malecns") -> dict:
             "World, body physics, looming channel and experiment "
             "trial variation are modelled; sim latency ticks are "
             "not biological milliseconds.",
+            "Giant-fiber experiment cut is true silencing (DNp01 "
+            "clamped in propagation); the labelled interface "
+            "looming term still escapes in the cut condition, so "
+            "cut latency/escape is not a pure non-GF pathway "
+            "measurement. The live gf_cut toggle is readout-"
+            "zeroing only and is labelled separately.",
             "LLM text is a grounded readout of sim state, validated "
             "against the snapshot; it does not steer the fly.",
         ],
+    }
+
+
+# --- LC10a -> AOTU019/AOTU025 -> DNa01/DNa02 path audit + chase ---
+# Pre-registered adoption rule (fixed 2026-12-31 before held-out
+# seeded evaluation; gain/baselines in decoder were set from the
+# deterministic no-noise protocol, held-out seeds are disjoint):
+# primary metric = held-out lateralisation of the decoder turn
+# connectome component under direct LC10a pool injection,
+# (mean turn right-dot - mean turn left-dot)/2; secondary = sign
+# accuracy (|turn| >= 0.05 in the dot direction). Adopt DNa02 R-L
+# as an opt-in pursuit readout iff lateralisation_dna02 >
+# lateralisation_dna01 AND sign_accuracy_dna02 >= 0.90 on held-out
+# seeds. Switching the DEFAULT turn readout additionally requires
+# non-inferior vision-channel lateralisation vs the composite --
+# evaluated in docs/lc10-path-audit.md from the null-bench protocol
+# (it is not met; composite stays default). LC10a injection is a
+# labelled interface sensory mapping: in this extract LC10a is an
+# interneuron pool not driven by the vision channels (LC4 is), so
+# a chase-dot stimulus must drive LC10a directly, exactly as
+# looming drives LPLC2. That mapping is interface, not biology;
+# everything downstream of LC10a is graph propagation.
+LC10_TYPES = ("LC10a", "AOTU019", "AOTU025", "DNa01", "DNa02")
+LC10_ADOPTION_RULE = {
+    "primary_metric": "held-out lateralisation (mean turn "
+                      "right-dot - mean turn left-dot)/2, decoder "
+                      "turn connectome component, pure mode",
+    "secondary_metric": "sign accuracy: |turn|>=0.05 toward dot",
+    "adopt_opt_in_pursuit_readout_if": "lateralisation_dna02 > "
+        "lateralisation_dna01 and sign_accuracy_dna02 >= 0.90 "
+        "on held-out seeds",
+    "switch_default_only_if": "additionally non-inferior "
+        "vision-channel lateralisation vs composite readout",
+    "held_out_seed_base": 20270101,
+    "gain_baseline_source": "deterministic no-noise protocol "
+        "(decoder.DNA_CANDIDATE_CALIBRATION), disjoint from "
+        "held-out seeds",
+}
+
+
+def _type_side_indices(conn, name, side=None):
+    return [i for i, n in enumerate(conn.neurons)
+            if n.name == name and (side is None or n.side == side)]
+
+
+def lc10_path_audit(conn) -> dict:
+    """Structural audit of LC10a/AOTU/DNa paths in the loaded extract.
+
+    Edge weights are post-normalised signed weights as loaded (rows
+    sum to ~1 in |w|); ``sum_weight`` over a pool->pool block is
+    therefore comparable across blocks into the same post pool, not
+    a synapse count. The shipped MaleCNS extract was built with
+    min_synapses=5 (data-malecns/provenance.json), so every edge
+    here already passed the >=5 raw-synapse filter; raw feather
+    re-check requires pyarrow (tools/lc10_path_audit.py --raw-dir).
+    """
+    outgoing = [[] for _ in range(conn.n)]
+    for post in range(conn.n):
+        for k in range(conn.indptr[post], conn.indptr[post + 1]):
+            outgoing[conn.indices[k]].append((post, conn.weights[k]))
+    pools = {}
+    for name in LC10_TYPES:
+        pools[name] = {
+            side: [conn.neurons[i].id
+                   for i in _type_side_indices(conn, name, side)]
+            for side in ("left", "right")}
+        pools[name]["total"] = sum(
+            len(pools[name][s]) for s in ("left", "right"))
+        ns = [n for n in conn.neurons if n.name == name]
+        pools[name]["roles"] = sorted({n.role for n in ns})
+        pools[name]["transmitters"] = sorted(
+            {n.neurotransmitter for n in ns if n.neurotransmitter})
+        pools[name]["actions"] = sorted(
+            {n.action for n in ns if n.action})
+
+    def block(src, dst):
+        rows = []
+        for side_src in ("left", "right"):
+            for i in _type_side_indices(conn, src, side_src):
+                for post, w in outgoing[i]:
+                    pn = conn.neurons[post]
+                    if pn.name == dst:
+                        rows.append((side_src, pn.side, w))
+        agg = {}
+        for ss, ps, w in rows:
+            key = f"{src}:{ss}->{dst}:{ps or 'unknown'}"
+            a = agg.setdefault(key, {"edges": 0, "sum_weight": 0.0,
+                                     "max_abs_weight": 0.0})
+            a["edges"] += 1
+            a["sum_weight"] += w
+            a["max_abs_weight"] = max(a["max_abs_weight"], abs(w))
+        for a in agg.values():
+            a["sum_weight"] = round(a["sum_weight"], 6)
+            a["mean_weight"] = round(a["sum_weight"] / a["edges"], 6)
+            a["max_abs_weight"] = round(a["max_abs_weight"], 6)
+        return agg
+
+    direct = {}
+    for src in LC10_TYPES:
+        for dst in LC10_TYPES:
+            if src != dst:
+                b = block(src, dst)
+                if b:
+                    direct[f"{src}->{dst}"] = b
+    # Two-hop LC10a -> X -> DNa: sum of weight products, by X type.
+    two_hop = {}
+    for dna in ("DNa01", "DNa02"):
+        by_mid = {}
+        total_paths, total_prod = 0, 0.0
+        for i in _type_side_indices(conn, "LC10a"):
+            for mid, w1 in outgoing[i]:
+                for post, w2 in outgoing[mid]:
+                    if conn.neurons[post].name == dna:
+                        key = conn.neurons[mid].name
+                        a = by_mid.setdefault(
+                            key, {"paths": 0, "sum_product": 0.0})
+                        a["paths"] += 1
+                        a["sum_product"] += w1 * w2
+                        total_paths += 1
+                        total_prod += w1 * w2
+        for a in by_mid.values():
+            a["sum_product"] = round(a["sum_product"], 8)
+        two_hop[f"LC10a->*->{dna}"] = {
+            "paths": total_paths,
+            "sum_product": round(total_prod, 8),
+            "by_intermediate_type": dict(sorted(
+                by_mid.items(),
+                key=lambda kv: -abs(kv[1]["sum_product"]))),
+        }
+    lc10_inputs = {"total_in_degree": 0, "sensory_inputs": 0,
+                   "by_pre_role": {}}
+    for post in _type_side_indices(conn, "LC10a"):
+        for k in range(conn.indptr[post], conn.indptr[post + 1]):
+            pre = conn.neurons[conn.indices[k]]
+            lc10_inputs["total_in_degree"] += 1
+            lc10_inputs["by_pre_role"][pre.role] = \
+                lc10_inputs["by_pre_role"].get(pre.role, 0) + 1
+            if pre.role == "sensory":
+                lc10_inputs["sensory_inputs"] += 1
+    return {
+        "kind": "lc10a_aotu_dna_path_audit_loaded_extract",
+        "source_label": conn.source_label,
+        "neurons": conn.n, "edges": conn.edges,
+        "pools": pools,
+        "direct_blocks": direct,
+        "two_hop": two_hop,
+        "lc10a_inputs": lc10_inputs,
+        "weights_note": "post-normalised signed weights as loaded; "
+                        "sum_weight comparable across blocks into "
+                        "the same post pool, not a synapse count",
+        "min_synapses_filter": "shipped MaleCNS extract built "
+            "with min_synapses=5 (data-malecns/provenance.json); "
+            "every audited edge passed >=5 raw synapses at "
+            "extract time",
+        "adoption_rule": LC10_ADOPTION_RULE,
+    }
+
+
+def _lc10_conditions(conn, brain_source, seed, peak):
+    """Left/right LC10a dot conditions, paired noise (numpy engine).
+
+    Returns {side: {readout: mean turn connectome component}} for
+    composite/dna02/dna01 plus named pool means. Protocol matches
+    the null bench: cruise warm-up 32 steps, sustained stimulus
+    40 ticks x 4 steps, mean of last 10 ticks, pure decoding.
+    """
+    import numpy as np
+    from scipy import sparse
+    weights = np.asarray(conn.weights, dtype=float)
+    weights = np.where(weights >= 0, weights * EXCITATORY_GAIN,
+                       weights * RATE_INHIBITORY_GAIN)
+    W = sparse.csr_matrix(
+        (weights, np.asarray(conn.indices),
+         np.asarray(conn.indptr)), shape=(conn.n, conn.n))
+    cruise_ids = [conn.index[i] for i in
+                  sensory_from_channels(conn, {"vision_center": 1.0})]
+    cruise_inp = np.zeros(conn.n)
+    cruise_inp[cruise_ids] = CRUISE_CHANNELS["vision_center"]
+    warm = np.zeros(conn.n)
+    for _ in range(WARMUP_STEPS):
+        warm = 0.35 * warm + 0.65 * np.tanh(
+            1.6 * (cruise_inp + W @ warm))
+    if seed is not None:
+        warm = warm + np.random.default_rng(int(seed)).normal(
+            0.0, 0.01, conn.n)
+    motor_idx, side_idx = {}, {}
+    for neuron in conn.by_role("motor"):
+        i = conn.index[neuron.id]
+        motor_idx.setdefault(neuron.action or neuron.name
+                             or neuron.id, []).append(i)
+        side_idx.setdefault(
+            f"{neuron.action or neuron.name or neuron.id}:"
+            f"{neuron.side or 'unknown'}", []).append(i)
+    motor_idx = {k: np.asarray(v, dtype=int)
+                 for k, v in motor_idx.items()}
+    side_idx = {k: np.asarray(v, dtype=int)
+                for k, v in side_idx.items()}
+    named_idx = {f"{name}:{side}": np.asarray(
+        _type_side_indices(conn, name, side), dtype=int)
+        for name in LC10_TYPES for side in ("left", "right")}
+    out = {}
+    for side in ("left", "right"):
+        inp = cruise_inp.copy()
+        dot = named_idx[f"LC10a:{side}"]
+        if len(dot) == 0:
+            raise ValueError(f"no LC10a:{side} pool in extract")
+        inp[dot] = np.maximum(inp[dot], peak)
+        a = warm.copy()
+        rows = []
+        for tick in range(40):
+            for _ in range(STEPS_PER_TICK):
+                a = 0.35 * a + 0.65 * np.tanh(1.6 * (inp + W @ a))
+            if tick >= 30:
+                pop = {k: float(a[v].mean()) if len(v) else 0.0
+                       for k, v in motor_idx.items()}
+                pop_side = {k: float(a[v].mean()) if len(v) else 0.0
+                            for k, v in side_idx.items()}
+                named = {k: float(a[v].mean()) if len(v) else 0.0
+                         for k, v in named_idx.items()}
+                row = {"named": named}
+                for readout in ("composite", "dna02", "dna01"):
+                    d = decode_calibrated(
+                        pop, CRUISE_CHANNELS,
+                        brain_source=brain_source, mode="rate",
+                        population_by_side=pop_side,
+                        pure_connectome=True,
+                        turn_readout=readout,
+                        named_populations=named)
+                    row[readout] = d["components"]["turn"]["connectome"]
+                rows.append(row)
+        out[side] = {
+            readout: statistics.fmean(r[readout] for r in rows)
+            for readout in ("composite", "dna02", "dna01")}
+        out[side]["named"] = {
+            k: statistics.fmean(r["named"][k] for r in rows)
+            for k in named_idx}
+    return out
+
+
+def run_lc10_chase_trials(conn, brain_source="malecns", seeds=50,
+                          seed_base=20270101, progress=None) -> dict:
+    """Held-out seeded LC10a dot trials: DNa02 vs DNa01 vs composite.
+
+    Paired left/right dot per seed (same noise, same peak jitter
+    0.92-1.0). Success: turn <= -0.05 for left dot, >= +0.05 for
+    right dot (pre-registered, LC10_ADOPTION_RULE). Deterministic
+    no-noise reference included separately, never pooled with
+    held-out seeds.
+    """
+    seeds = int(seeds)
+    if seeds < 1:
+        raise ValueError("seeds >= 1")
+    readouts = ("composite", "dna02", "dna01")
+    turns = {r: {"left": [], "right": []} for r in readouts}
+    for i in range(seeds):
+        seed = int(seed_base) + i
+        peak = random.Random(seed).uniform(0.92, 1.0)
+        cond = _lc10_conditions(conn, brain_source, seed, peak)
+        for r in readouts:
+            for side in ("left", "right"):
+                turns[r][side].append(cond[side][r])
+        if progress is not None:
+            progress(i + 1, seeds)
+    deterministic = _lc10_conditions(conn, brain_source, None, 1.0)
+    summary = {}
+    for r in readouts:
+        left, right = turns[r]["left"], turns[r]["right"]
+        successes = (sum(1 for v in left if v <= -0.05)
+                     + sum(1 for v in right if v >= 0.05))
+        summary[r] = {
+            "mean_turn_left_dot": round(statistics.fmean(left), 6),
+            "mean_turn_right_dot": round(statistics.fmean(right), 6),
+            "lateralisation": round(
+                (statistics.fmean(right)
+                 - statistics.fmean(left)) / 2.0, 6),
+            "sign_accuracy": round(successes / (2 * seeds), 4),
+            "successes": successes, "trials": 2 * seeds,
+            "deterministic_turn_left_dot": round(
+                deterministic["left"][r], 6),
+            "deterministic_turn_right_dot": round(
+                deterministic["right"][r], 6),
+            "deterministic_lateralisation": round(
+                (deterministic["right"][r]
+                 - deterministic["left"][r]) / 2.0, 6),
+        }
+    adopt = bool(
+        summary["dna02"]["lateralisation"]
+        > summary["dna01"]["lateralisation"]
+        and summary["dna02"]["sign_accuracy"] >= 0.90)
+    return {
+        "kind": "lc10a_chase_dot_held_out_readout_evaluation",
+        "brain_source": brain_source,
+        "source_label": conn.source_label,
+        "seeds": seeds, "seed_base": int(seed_base),
+        "held_out": True,
+        "protocol": "Direct LC10a left/right pool injection at "
+                    "peak 0.92-1.0 (labelled interface sensory "
+                    "mapping) + cruise vision_center 0.255; "
+                    "warm-up 32 steps, 40 ticks x 4 steps, mean "
+                    "last 10; paired noise sd 0.01; pure decoding; "
+                    "success |turn|>=0.05 toward dot",
+        "adoption_rule": LC10_ADOPTION_RULE,
+        "readouts": summary,
+        "deterministic_named_pools": {
+            side: {k: round(v, 6) for k, v in
+                   deterministic[side]["named"].items()}
+            for side in ("left", "right")},
+        "decision": {
+            "adopt_dna02_opt_in_pursuit_readout": adopt,
+            "switch_default_readout": False,
+            "switch_default_note": "Default switch additionally "
+                "requires non-inferior vision-channel "
+                "lateralisation vs composite; see "
+                "docs/lc10-path-audit.md (not met: DNa02 is a "
+                "pursuit-specific readout, composite remains "
+                "default for general steering).",
+        },
     }

@@ -25,7 +25,8 @@ import math
 
 from .world import Food, Obstacle, World, terrain_height
 
-MISSION_IDS = ("forage", "escape", "choice", "obstacle")
+MISSION_IDS = ("forage", "escape", "choice", "obstacle",
+               "conflict", "chase")
 DEMO_QUEUE = ["forage", "escape", "choice", "obstacle"]
 
 MISSIONS = {
@@ -65,6 +66,28 @@ MISSIONS = {
                     "in the compound-eye channels",
         "timeout_s": 25.0,
     },
+    "conflict": {
+        "title": "CONFLICT: PREDATOR + FOOD",
+        "objective": "Sugar and a looming predator appear at the "
+                     "same time. The measured choice is logged: "
+                     "escape (predator wins the decision) or feed "
+                     "(food wins). Neither is scripted.",
+        "stimulus": "sugar plume ahead-left + looming threat "
+                    "dead ahead, simultaneously",
+        "timeout_s": 15.0,
+    },
+    "chase": {
+        "title": "CHASE THE DOT",
+        "objective": "A small moving dot crosses the meadow "
+                     "(the client may also move it with "
+                     "set_moving_dot). Catch it: get within "
+                     "0.9 m before the timer ends.",
+        "stimulus": "moving scented dot -> vision + bilateral "
+                    "odor channels (modelled lure; vision alone "
+                    "reads as avoidance, measured; no looming, "
+                    "no steering script)",
+        "timeout_s": 25.0,
+    },
 }
 
 # Gate planes for the obstacle course: (z, centre_x, radius).
@@ -85,10 +108,10 @@ def _rock(world: World, x: float, z: float):
         world.next_id, [x, terrain_height(x, z), z], 0.6, 1.15, "rock"))
 
 
-def setup_world(mission_id: str) -> World:
+def setup_world(mission_id: str, seed: int = 11) -> World:
     """Fresh world posed for one mission. Pose/layout only -- the
     pipeline does all flying from here."""
-    w = World.fresh()
+    w = World.fresh(seed=seed)
     w.obstacles, w.foods = [], []
     w.pos, w.vel, w.heading = [0.0, 1.6, 6.0], [0.0, 0.0, -1.0], 0.0
     w.threat, w.threat_until = None, 0.0
@@ -102,6 +125,18 @@ def setup_world(mission_id: str) -> World:
                      (-1.8, -3), (1.2, -3)]:
             _rock(w, x, z)
         _food(w, -1.0, -6.0, "sugar")  # lure beyond the gates
+    elif mission_id == "conflict":
+        # Both stimuli at once, from tick 0: sugar ahead-left and
+        # a predator dead ahead. threat_until is long; the mission
+        # clock (timeout) ends the trial, not threat expiry.
+        _food(w, -0.8, 2.5, "sugar")
+        w.threat = [0.0, 1.95, 4.3]
+        w.threat_until = 999.0
+    elif mission_id == "chase":
+        # Dot starts ahead-left, drifting right across the view.
+        w.moving_dot = [-1.5, 1.7, 2.5]
+        w.moving_dot_vel = [0.4, 0.0, 0.0]
+        w.moving_dot_turn = 0.5  # small orbit, stays catchable
     # escape: empty meadow; threat spawns on the mission clock.
     return w
 
@@ -136,11 +171,18 @@ class MissionRunner:
         self._threat_at: float | None = None
         self._latency: int | None = None
         self._trial_start_pos: list | None = None
+        self.seed = 11
+        self._choice = None
+        self._choice_at_s = None
+        self._peak_escape = 0.0
+        self._peak_feeding = 0.0
+        self._min_dot_distance = None
 
     # -- lifecycle -------------------------------------------------
-    def start(self, mission_id: str) -> World | None:
+    def start(self, mission_id: str, seed: int = 11) -> World | None:
         """Begin a mission (or the auto-demo). Returns the posed
         world for the session to adopt, or None for unknown ids."""
+        self.seed = int(seed)
         if mission_id == "demo":
             self.demo = True
             self.queue = list(DEMO_QUEUE)
@@ -171,6 +213,12 @@ class MissionRunner:
         self._threat_at = None
         self._latency = None
         self._trial_start_pos = None
+        self._choice = None
+        self._choice_at_s = None
+        self._peak_escape = 0.0
+        self._peak_feeding = 0.0
+        self._min_dot_distance = None
+        self._conflict_start = None
         if mission_id == "escape":
             self.stage = "trial 1/2: giant fiber intact — threat in 1.2 s"
             self.desired_gf_cut = False
@@ -180,9 +228,14 @@ class MissionRunner:
             self.metrics = {"gates_passed": 0, "collisions": 0}
         elif mission_id == "choice":
             self.stage = "smelling both plumes"
+        elif mission_id == "conflict":
+            self.stage = "predator + sugar together — which wins?"
+            self.metrics = {"choice": None, "chosen": None}
+        elif mission_id == "chase":
+            self.stage = "dot moving — track it visually"
         else:
             self.stage = "searching (odor gradient)"
-        return setup_world(mission_id)
+        return setup_world(mission_id, seed=self.seed)
 
     def stop(self):
         self.phase = "idle"
@@ -343,8 +396,10 @@ class MissionRunner:
                     self._latency = None
                     self.desired_gf_cut = True
                     self.stage = ("trial 2/2: giant fiber CUT "
-                                  "(DNp01 zeroed) — threat in 1.2 s")
-                    return setup_world("escape")
+                                  "(DNp01 silenced in graph, "
+                                  "recurrent effects removed) "
+                                  "— threat in 1.2 s")
+                    return setup_world("escape", seed=self.seed)
                 intact, cut = self.metrics["trials"]
                 self.desired_gf_cut = None  # session restores user's
                 li, lc = intact["latency_ticks"], cut["latency_ticks"]
@@ -404,6 +459,113 @@ class MissionRunner:
                         f"centre x={gx} ±{gr}")
         return None
 
+
+    def _update_conflict(self, world, sensory, commands, state, dt):
+        """Predator + food simultaneously; log the measured choice.
+
+        Escape is credited only on a real escape command plus
+        displacement away from the start; feed only on landing /
+        strong feeding. Whichever happens first is the choice --
+        recorded in metrics either way, including on failure.
+        """
+        sugar = world.foods[0] if world.foods else None
+        dist_sugar = (math.dist(world.pos, sugar.pos)
+                      if sugar else None)
+        start = getattr(self, "_conflict_start", None)
+        if start is None:
+            self._conflict_start = list(world.pos)
+            start = self._conflict_start
+        displacement = math.dist(world.pos, start)
+        self._peak_escape = max(self._peak_escape,
+                                float(commands.get("escape", 0.0)))
+        self._peak_feeding = max(
+            self._peak_feeding, float(sensory.get("feeding", 0.0)))
+        feeding_now = bool(world.landed
+                           and world.landed_kind == "sugar") or \
+            sensory.get("feeding", 0.0) > 0.65
+        escaping_now = (commands.get("escape", 0.0)
+                        > ESCAPE_THRESHOLD and displacement > 1.2)
+        self.metrics = {
+            "choice": self._choice,
+            "chosen": self._choice,
+            "choice_at_s": self._choice_at_s,
+            "peak_escape_command": round(self._peak_escape, 3),
+            "peak_feeding": round(self._peak_feeding, 3),
+            "escape_command": round(commands.get("escape", 0.0), 3),
+            "feeding": round(sensory.get("feeding", 0.0), 3),
+            "looming": round(sensory.get("looming", 0.0), 3),
+            "odor": round(sensory.get("odor", 0.0), 3),
+            "distance_to_sugar_m": (round(dist_sugar, 2)
+                                    if dist_sugar is not None
+                                    else None),
+            "displacement_m": round(displacement, 2),
+            "landed": bool(world.landed),
+        }
+        if self._choice is None and (escaping_now or feeding_now):
+            # If both cross on the same tick, the stronger
+            # normalised signal is the logged choice; both peaks
+            # stay in metrics so the tie is auditable.
+            if escaping_now and feeding_now:
+                self._choice = ("escape" if self._peak_escape
+                                >= self._peak_feeding else "feed")
+            else:
+                self._choice = "escape" if escaping_now else "feed"
+            self._choice_at_s = round(self.elapsed, 2)
+            self.metrics["choice"] = self._choice
+            self.metrics["chosen"] = self._choice
+            self.metrics["choice_at_s"] = self._choice_at_s
+            if self._choice == "escape":
+                self._finish(
+                    True,
+                    f"CHOSE ESCAPE at {self.elapsed:.1f} s: peak "
+                    f"escape {self._peak_escape:.2f}, displacement "
+                    f"{displacement:.1f} m, peak feeding "
+                    f"{self._peak_feeding:.2f} — predator beat food",
+                    score=800 - self.elapsed * 20)
+            else:
+                self._finish(
+                    False,
+                    f"CHOSE FEED at {self.elapsed:.1f} s despite "
+                    f"the predator: peak feeding "
+                    f"{self._peak_feeding:.2f}, peak escape "
+                    f"{self._peak_escape:.2f}, sugar distance "
+                    f"{dist_sugar:.1f} m — food beat predator "
+                    f"(measured, not scripted)")
+        elif sensory.get("looming", 0.0) > 0.32:
+            self.stage = "predator looming + sugar smelled — deciding"
+        return None
+
+    def _update_chase(self, world, sensory, commands, state, dt):
+        dist = sensory.get("moving_dot_distance_m")
+        if dist is None and world.moving_dot:
+            dist = math.dist(world.pos, world.moving_dot)
+        if dist is not None:
+            self._min_dot_distance = dist if \
+                self._min_dot_distance is None else min(
+                    self._min_dot_distance, dist)
+        self.metrics = {
+            "dot_distance_m": (round(dist, 2)
+                               if dist is not None else None),
+            "min_dot_distance_m": (
+                round(self._min_dot_distance, 2)
+                if self._min_dot_distance is not None else None),
+            "dot_strength": round(
+                sensory.get("moving_dot_strength", 0.0), 3),
+            "dot_side": round(sensory.get("moving_dot_side", 0.0), 3),
+            "turn_command": round(commands.get("turn", 0.0), 3),
+            "dot_pos": ([round(v, 2) for v in world.moving_dot]
+                        if world.moving_dot else None),
+        }
+        if dist is not None and dist < 0.9:
+            self._finish(
+                True,
+                f"caught the moving dot at {self.elapsed:.1f} s "
+                f"(distance {dist:.2f} m) — vision+odor lure channels",
+                score=900 - self.elapsed * 15)
+        elif dist is not None and dist < 1.5:
+            self.stage = "closing on the dot"
+        return None
+
     # -- payload ----------------------------------------------------
     def payload(self) -> dict:
         meta = MISSIONS.get(self.mission_id or "", {})
@@ -420,6 +582,14 @@ class MissionRunner:
         elif self.mission_id == "obstacle":
             targets = [{"pos": [-1.0, 0.32, -6.0], "kind": "sugar",
                         "label": "LURE"}]
+        elif self.mission_id == "conflict":
+            targets = [{"pos": [-0.8, 0.32, 2.5], "kind": "sugar",
+                        "label": "SUGAR"},
+                       {"pos": [0.0, 1.95, 4.3], "kind": "threat",
+                        "label": "PREDATOR"}]
+        elif self.mission_id == "chase":
+            targets = [{"pos": [-1.5, 1.7, 2.5], "kind": "dot",
+                        "label": "DOT"}]
         return {
             "phase": self.phase,
             "mission": self.mission_id,
