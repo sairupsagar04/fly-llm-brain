@@ -7,8 +7,9 @@ import CausalityHud from './components/hud/CausalityHud'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import { decodeShareParams } from './sim/lab'
+import { startConnectomeWorker } from './sim/connectome/client'
 import {
-  acceptBackendPayload, backendRef, isBrowserOwnedMode, poseBuffer,
+  acceptBackendPayload, backendRef, isLocalDriving, poseBuffer,
   serverClock, simRef, useSimStore,
 } from './store/useSimStore'
 
@@ -23,6 +24,11 @@ export default function App() {
   const connection = useSimStore(s => s.connection)
   const pendingChallenge = useSimStore(s => s.pendingChallenge)
   const controlMode = useSimStore(s => s.controlMode)
+  const engineSource = useSimStore(s => s.engineSource)
+  const workerStatus = useSimStore(s => s.workerStatus)
+  const workerInfo = useSimStore(s => s.workerInfo)
+  const shuffleSeed = useSimStore(s => s.shuffleSeed)
+  const pureConnectome = useSimStore(s => s.pureConnectome)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const clientRef = useRef<ReturnType<typeof connectBackend> | null>(null)
   const autoStartedRef = useRef(false)
@@ -39,7 +45,7 @@ export default function App() {
         // steers even with the backend connected. Backend ticks are
         // meta-only there — they must not overwrite the local pose,
         // pose buffer, or telemetry, or the mode flatlines at zero.
-        if (isBrowserOwnedMode(useSimStore.getState().controlMode)) {
+        if (isLocalDriving(useSimStore.getState())) {
           useSimStore.getState().setTelemetry(p)
           return
         }
@@ -90,12 +96,22 @@ export default function App() {
     return () => { backendRef.send = null; client.close() }
   }, [])
   useEffect(() => { clientRef.current?.setSource(source) }, [source])
-  // Share-link replay: ?seed=&scenario= decoded once on open; the
-  // challenge itself starts when the live backend connects (below).
+  // Browser connectome worker: starts loading the MaleCNS pack on
+  // open so the fly is connectome-steered without the backend.
+  // Reflex fallback steers (labelled) until the pack is ready.
   useEffect(() => {
-    const { seed, scenario } = decodeShareParams(window.location.search)
-    if (seed !== null || scenario !== null) {
-      useSimStore.getState().setReplay(seed, scenario)
+    startConnectomeWorker((status, error) =>
+      useSimStore.getState().setWorkerStatus(status, error))
+  }, [])
+  // Share-link replay: seed/scenario/brain/mode/engine/pure/
+  // shuffle/data-hash decoded once on open; the challenge starts
+  // when an engine that can run it is ready (below).
+  useEffect(() => {
+    const share = decodeShareParams(window.location.search)
+    if (share.seed !== null || share.scenario !== null ||
+        share.engine !== null || share.pure !== null ||
+        share.shuffleSeed !== null || share.mode !== null) {
+      useSimStore.getState().applyShare(share)
     }
   }, [])
   // Fly moving on open: once the link settles (live or browser
@@ -103,7 +119,8 @@ export default function App() {
   // the shared backend paused. ?freeze=1 screenshots opt out.
   // A queued shared challenge then auto-starts on the live backend.
   useEffect(() => {
-    if (freeze || connection === 'connecting') return
+    if (freeze) return
+    if (connection === 'connecting' && engineSource !== 'worker') return
     const st = useSimStore.getState()
     if (!autoStartedRef.current) {
       autoStartedRef.current = true
@@ -112,16 +129,20 @@ export default function App() {
     const live = connection === 'connected' ||
       connection === 'connectome-only'
     if (live && !liveStartedRef.current) {
-      // The mock-settle unpause may have been dropped (socket not
-      // open yet); re-send once the backend is actually listening.
       liveStartedRef.current = true
       st.ensureRunning()
     }
-    if (live && pendingChallenge &&
+    // Shared challenge starts once an engine can run it: worker
+    // connectome ready, or backend live (auto mode). It never
+    // waits indefinitely for a sleeping backend when the worker
+    // is ready.
+    const canRun = engineSource === 'worker' ||
+      (live && engineSource === 'backend')
+    if (canRun && pendingChallenge &&
         controlMode !== 'evolved_mlp' && controlMode !== 'reflex_baseline') {
       st.startChallenge(pendingChallenge.id, pendingChallenge.seed)
     }
-  }, [connection, pendingChallenge, controlMode])
+  }, [connection, pendingChallenge, controlMode, engineSource])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
@@ -155,6 +176,29 @@ export default function App() {
         <div className="hud-reticle" aria-hidden />
         <div className={`threat-vignette${threat > 0 ? ' is-live' : ''}`}
           style={{ opacity: threat }} aria-hidden />
+        <div className={`plate source-plate is-${engineSource}`}
+          role="status" aria-label="Steering engine source">
+          <span className="source-name">
+            {engineSource === 'worker'
+              ? 'CONNECTOME (browser worker)'
+              : engineSource === 'backend'
+                ? 'BACKEND CONNECTOME'
+                : 'REFLEX FALLBACK'}
+          </span>
+          <span className="source-sub">
+            {engineSource === 'worker'
+              ? `MaleCNS ${workerInfo?.subtitle ?? '7,998 of ~165k neurons'}` +
+                `${shuffleSeed !== null ? ` · SHUFFLED seed ${shuffleSeed}` : ''}` +
+                `${pureConnectome ? ' · PURE (interface zeroed)' : ''}`
+              : engineSource === 'backend'
+                ? 'Python server steering · worker on standby'
+                : workerStatus === 'loading'
+                  ? 'worker pack loading — reflex steering meanwhile'
+                  : workerStatus === 'error'
+                    ? 'worker unavailable — reflex steering'
+                    : 'reflex/MLP steering — not connectome'}
+          </span>
+        </div>
         <div className="plate title-plate">
           <span className="plate-name">OPEN MEADOW</span>
           {placement !== 'none' && (
