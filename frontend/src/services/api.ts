@@ -6,6 +6,10 @@ import type { Food, Obstacle, ObstacleKind, Vec3 } from '../sim/engine'
 import { parseMission } from '../sim/mission'
 import { parseCausality, parseTrial } from '../sim/causality'
 import { parseLearning } from '../sim/learning'
+import {
+  parseNeuronInspect, parsePureConnectome, parseShuffleBench,
+  type NeuronInspect,
+} from '../sim/lab'
 
 // Hosted path: set VITE_API_BASE_URL=https://<render-host> and
 // VITE_WS_BASE_URL=wss://<render-host> in Vercel env. Legacy
@@ -248,6 +252,9 @@ export function normalizePayload(v: unknown): TickPayload | null {
       && ['idle', 'running', 'done', 'error'].includes(p.experiment.status)
       ? p.experiment : undefined,
     proboscisExtend: num(p.commands?.proboscis_extend),
+    pureConnectome: parsePureConnectome(p),
+    shuffleBench: parseShuffleBench(p.shuffle_bench ?? p.shuffleBench),
+    neuronInspect: parseNeuronInspect(p.neuron_inspect ?? p.neuronInspect),
     pathways,
     mode: (['connectome_rate', 'connectome_spiking', 'evolved_mlp', 'reflex_baseline']
       .includes(p.mode) ? p.mode : undefined) as ControlMode | undefined,
@@ -290,6 +297,9 @@ export function parseHealth(h: any): BackendHealth {
       ? obj.validation_panel : null,
     honesty: obj.honesty && typeof obj.honesty === 'object'
       ? obj.honesty : null,
+    pure_connectome: parsePureConnectome(obj) ?? null,
+    shuffle_bench: parseShuffleBench(obj.shuffle_bench ?? obj.shuffleBench)
+      ?? null,
   }
 }
 
@@ -321,6 +331,7 @@ export function connectBackend(
   onPayload: (p: TickPayload) => void,
   onStatus: (s: ConnectionState) => void,
   onHealth: (h: BackendHealth | null) => void = () => {},
+  onInspect: (n: NeuronInspect) => void = () => {},
 ): BackendClient {
   let closed = false
   let source: SourceMode = 'auto'
@@ -369,8 +380,16 @@ export function connectBackend(
     }
     ws.onmessage = (e) => {
       try {
-        const payload = normalizePayload(JSON.parse(String(e.data)))
-        if (!payload) return
+        const raw = JSON.parse(String(e.data))
+        const payload = normalizePayload(raw)
+        if (!payload) {
+          // Standalone inspect response (not riding a tick).
+          const inspect = raw && typeof raw === 'object'
+            ? parseNeuronInspect(raw.neuron_inspect ?? raw.neuronInspect)
+            : undefined
+          if (inspect) onInspect(inspect)
+          return
+        }
         // Tick payload is primary LLM evidence: non-offline status
         // proves the lane is up even if health polls are starving.
         // (Offline payload alone never downgrades here — health

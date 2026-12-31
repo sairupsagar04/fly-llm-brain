@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="520" viewBox="0 0 1080 520" role="img" aria-label="Architecture diagram: browser frontend, Python connectome backend, LLM translator, connectome data">
+  <title>Fly-LLM-Brain architecture</title>
+  <rect width="1080" height="520" fill="#101418"/>
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#7fb2d9"/>
+    </marker>
+  </defs>
+  <g font-family="monospace" fill="#d7dee8">
+    <text x="36" y="44" font-size="24" font-weight="bold">Fly-LLM-Brain architecture</text>
+    <text x="36" y="70" font-size="14" fill="#93a3b5">Live mode: Python owns sensing, connectome, decoder, body. Browser renders + places stimuli.</text>
+
+    <!-- frontend -->
+    <rect x="36" y="110" width="300" height="300" fill="#171d24" stroke="#7fb2d9" stroke-width="2"/>
+    <text x="56" y="142" font-size="18" font-weight="bold">Browser (frontend/)</text>
+    <text x="56" y="172" font-size="14">React 19 + Three.js meadow</text>
+    <text x="56" y="196" font-size="14">procedural Drosophila</text>
+    <text x="56" y="220" font-size="14">causality HUD / trials / panels</text>
+    <text x="56" y="252" font-size="14" fill="#e8c96a">fallback (no backend):</text>
+    <text x="56" y="276" font-size="14">reflex + evolved MLP hybrid</text>
+    <text x="56" y="300" font-size="14">NOT the connectome, labelled</text>
+    <text x="56" y="340" font-size="14" fill="#93a3b5">Vercel (hosted) or vite dev</text>
+
+    <!-- backend -->
+    <rect x="430" y="110" width="330" height="300" fill="#171d24" stroke="#7fae5a" stroke-width="2"/>
+    <text x="450" y="142" font-size="18" font-weight="bold">Python backend (flybrain/)</text>
+    <text x="450" y="172" font-size="14">world.py  sense + body</text>
+    <text x="450" y="196" font-size="14">connectome.py / spiking.py</text>
+    <text x="450" y="220" font-size="14">  rate (default) / LIF, persistent</text>
+    <text x="450" y="244" font-size="14">decoder.py  population readout</text>
+    <text x="450" y="268" font-size="14">  + labelled interface term</text>
+    <text x="450" y="292" font-size="14">causality.py  trace + trials</text>
+    <text x="450" y="316" font-size="14">server.py  FastAPI, ~18 Hz ticks</text>
+    <text x="450" y="356" font-size="14" fill="#93a3b5">Render (hosted) or localhost:8000</text>
+
+    <!-- data -->
+    <rect x="830" y="110" width="214" height="150" fill="#171d24" stroke="#c98ad9" stroke-width="2"/>
+    <text x="848" y="142" font-size="17" font-weight="bold">Connectome data</text>
+    <text x="848" y="170" font-size="13">MaleCNS v1.0 (default)</text>
+    <text x="848" y="190" font-size="13">7,998 n / 327,173 e, CC BY</text>
+    <text x="848" y="214" font-size="13">FlyWire FAFB v783</text>
+    <text x="848" y="234" font-size="13">1,447 n / 23,324 e, CC BY-NC</text>
+
+    <!-- llm -->
+    <rect x="830" y="300" width="214" height="110" fill="#171d24" stroke="#e8c96a" stroke-width="2"/>
+    <text x="848" y="332" font-size="17" font-weight="bold">LLM translator</text>
+    <text x="848" y="358" font-size="13">Ollama local / Inferway</text>
+    <text x="848" y="378" font-size="13">scenario &#8594; sensory,</text>
+    <text x="848" y="396" font-size="13">readout &#8594; explanation</text>
+
+    <!-- arrows -->
+    <path d="M336 210 H424" stroke="#7fb2d9" stroke-width="3" marker-end="url(#arr)"/>
+    <path d="M424 250 H342" stroke="#7fb2d9" stroke-width="3" marker-end="url(#arr)"/>
+    <text x="344" y="198" font-size="12" fill="#93a3b5">mutations (WS)</text>
+    <text x="344" y="272" font-size="12" fill="#93a3b5">ticks + trace</text>
+    <path d="M824 185 H766" stroke="#c98ad9" stroke-width="3" marker-end="url(#arr)"/>
+    <text x="768" y="172" font-size="12" fill="#93a3b5">extract</text>
+    <path d="M760 350 H824" stroke="#e8c96a" stroke-width="3" marker-end="url(#arr)"/>
+    <path d="M824 375 H766" stroke="#e8c96a" stroke-width="3" marker-end="url(#arr)"/>
+    <text x="764" y="338" font-size="12" fill="#93a3b5">async only,</text>
+    <text x="764" y="428" font-size="12" fill="#93a3b5">never in tick loop</text>
+
+    <text x="36" y="462" font-size="14" fill="#e05252">The connectome does not steer alone: most steering sign/magnitude is a labelled hand-set interface term.</text>
+    <text x="36" y="488" font-size="14" fill="#93a3b5">Every tick payload splits connectome vs interface so the share is falsifiable live. See docs/measurements.md.</text>
+  </g>
+</svg>

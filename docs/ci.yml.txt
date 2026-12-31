@@ -1,0 +1,65 @@
+# Fly-LLM-Brain CI: Python tests, frontend tests, typecheck + build.
+#
+# NOTE (2026-12-31): this file was prepared by Jarvis, but the Muse
+# GitHub App installation for this repo has no `workflows`
+# permission, so Jarvis cannot push anything under .github/workflows/.
+# Arc must commit/push this file himself (web UI or local git) for CI
+# to start running. An identical copy lives at docs/ci.yml.txt so the
+# workflow survives even if this path is dropped from a push.
+# Until Arc pushes it, CI is prepared, not active -- do not claim a
+# green CI badge.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python tests (incl. browser/Python parity contract)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-server.txt
+      # Server requirements (fastapi/scipy) are installed so the
+      # bridge/fast-path tests run instead of skipping. The core
+      # itself is stdlib-only; see requirements.txt.
+      - name: Install server/test dependencies
+        run: pip install -r requirements-server.txt
+      - name: Run Python test suite
+        run: python -m unittest discover -s tests -v
+
+  frontend:
+    name: Frontend tests, typecheck, build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # Vite 7 needs Node 20.19+ / 22.12+.
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Run frontend tests (vitest)
+        run: npm test
+      # `npm run build` is `tsc -b && vite build`, so this step is
+      # also the typecheck.
+      - name: Typecheck and build
+        run: npm run build

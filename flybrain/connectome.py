@@ -459,10 +459,26 @@ class SimResult:
         return motor_population_by_side(conn, self.final)
 
 
+def silenced_indices(conn: Connectome, silenced_ids) -> list[int]:
+    """Validate a silence list -> sorted neuron indices.
+
+    Unknown ids raise KeyError: silently ignoring a typo'd id would
+    report a neuron silenced that is still firing (the DNp01
+    ablation must never be a no-op in disguise).
+    """
+    out = []
+    for nid in silenced_ids or ():
+        nid = str(nid)
+        if nid not in conn.index:
+            raise KeyError(f"unknown silenced neuron {nid}")
+        out.append(conn.index[nid])
+    return sorted(set(out))
+
+
 def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
              decay=0.35, gain=1.6, clamp_input=True,
              excitatory_gain=1.0, inhibitory_gain=1.0,
-             initial=None) -> SimResult:
+             initial=None, silenced_ids=None) -> SimResult:
     """Discrete leaky propagation with separate E/I gains.
 
     a' = decay*a + (1-decay)*tanh(gain * (E/I-weighted W a) + input)
@@ -472,6 +488,12 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
     so signals cannot run away; diagnostics report how close to saturation
     (|a|>0.95) the network actually got, per the fidelity requirement.
     Sensory input is injected every step (sustained stimulus).
+
+    ``silenced_ids`` zeroes those neurons' activation after every
+    step (and in the carried ``initial``), so they neither fire nor
+    drive downstream neurons -- a graph-level ablation, stronger
+    than zeroing a readout pool after decoding. Labelled in
+    ``params["silenced_ids"]``; unknown ids raise.
 
     ``initial`` carries the activation vector across calls (Phase 1
     persistent state): the live bridge passes the previous tick's
@@ -496,6 +518,10 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
         a = [float(v) for v in initial]
         if not all(math.isfinite(v) for v in a):
             raise ValueError("initial activation contains non-finite values")
+    silenced = silenced_indices(conn, silenced_ids)
+    for i in silenced:
+        a[i] = 0.0
+        inp[i] = 0.0
     hist = []
     sat_history = []
     for _ in range(steps):
@@ -507,6 +533,8 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
                 s += (excitatory_gain if w >= 0 else inhibitory_gain) \
                     * w * a[conn.indices[k]]
             nxt[i] = decay * a[i] + (1 - decay) * math.tanh(gain * s)
+        for i in silenced:
+            nxt[i] = 0.0
         a = nxt; hist.append(list(a))
         sat_history.append(
             sum(1 for v in a if abs(v) > 0.95) / conn.n if conn.n else 0.0)
@@ -520,7 +548,8 @@ def simulate(conn: Connectome, sensory: dict[str, float], steps=12,
     params = {"steps": steps, "decay": decay, "gain": gain,
               "excitatory_gain": excitatory_gain,
               "inhibitory_gain": inhibitory_gain,
-              "persistent_initial": initial is not None}
+              "persistent_initial": initial is not None,
+              "silenced_ids": [conn.neurons[i].id for i in silenced]}
     return SimResult(hist, a, params=params, diagnostics=diagnostics)
 
 

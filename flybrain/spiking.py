@@ -26,7 +26,7 @@ import math
 from dataclasses import dataclass, field
 from .connectome import (Connectome, motor_max_readout,
                          motor_population_by_side,
-                         motor_population_readout)
+                         motor_population_readout, silenced_indices)
 
 _OUTGOING_CACHE: dict = {}
 
@@ -80,7 +80,8 @@ def _simulate_spiking_stdlib(conn: Connectome, sensory: dict[str, float], steps=
                      dt_ms=1.0, tau_ms=20.0, threshold=1.0, reset=0.0,
                      refractory_steps=2, gain=3.0, input_gain=12.0,
                      excitatory_gain=1.0, inhibitory_gain=1.0,
-                     state: SpikeState | None = None) -> SpikeResult:
+                     state: SpikeState | None = None,
+                     silenced_ids=None) -> SpikeResult:
     """Run LIF dynamics. Sensory values (0-1) are a sustained input current.
 
     ``gain`` scales synaptic voltage jumps (post-normalised weights sum to
@@ -128,6 +129,15 @@ def _simulate_spiking_stdlib(conn: Connectome, sensory: dict[str, float], steps=
         v = [float(x) for x in state.membrane]
         refractory = [int(x) for x in state.refractory]
         prev_spikes = list(state.prev_spikes)
+    # Silenced neurons: membrane pinned to reset, input dropped,
+    # never spike, and any carried prev_spikes from them are
+    # discarded so they cannot drive downstream one last step.
+    silenced = silenced_indices(conn, silenced_ids)
+    silenced_set = set(silenced)
+    for i in silenced:
+        v[i] = reset
+        inp[i] = 0.0
+    prev_spikes = [i for i in prev_spikes if i not in silenced_set]
     counts = [0] * conn.n
     outgoing = _outgoing(conn)
     history, raster = [], []
@@ -148,8 +158,11 @@ def _simulate_spiking_stdlib(conn: Connectome, sensory: dict[str, float], steps=
             # Leak-decayed potential plus this step's input / synaptic jumps.
             nxt[i] = reset + (v[i] - reset) * leak + s
         v = nxt
+        for i in silenced:
+            v[i] = reset
         spiked = [i for i in range(conn.n)
-                  if refractory[i] == 0 and v[i] >= threshold]
+                  if refractory[i] == 0 and v[i] >= threshold
+                  and i not in silenced_set]
         for i in spiked:
             counts[i] += 1
             v[i] = reset
@@ -164,7 +177,8 @@ def _simulate_spiking_stdlib(conn: Connectome, sensory: dict[str, float], steps=
               "gain": gain, "input_gain": input_gain, "steps": steps,
               "excitatory_gain": excitatory_gain,
               "inhibitory_gain": inhibitory_gain,
-              "persistent_state": state is not None}
+              "persistent_state": state is not None,
+              "silenced_ids": [conn.neurons[i].id for i in silenced]}
     carried = SpikeState(membrane=list(v), refractory=list(refractory),
                          prev_spikes=list(prev_spikes))
     return SpikeResult(history, raster, counts, rates, params, state=carried)
@@ -201,7 +215,7 @@ def _scaled_csr(conn, gain, excitatory_gain, inhibitory_gain):
 def _simulate_spiking_numpy(conn, sensory, steps, dt_ms, tau_ms,
                             threshold, reset, refractory_steps, gain,
                             input_gain, excitatory_gain,
-                            inhibitory_gain, state):
+                            inhibitory_gain, state, silenced_ids=None):
     import numpy as np
     inp = np.zeros(conn.n, dtype=np.float64)
     for nid, v in sensory.items():
@@ -223,6 +237,12 @@ def _simulate_spiking_numpy(conn, sensory, steps, dt_ms, tau_ms,
         if any(not 0 <= i < conn.n for i in state.prev_spikes):
             raise ValueError("spiking state prev_spikes index out of range")
         prev_spikes = list(state.prev_spikes)
+    silenced = silenced_indices(conn, silenced_ids)
+    if silenced:
+        v[silenced] = reset
+        inp[silenced] = 0.0
+        _sil = set(silenced)
+        prev_spikes = [i for i in prev_spikes if i not in _sil]
     W = _scaled_csr(conn, gain, excitatory_gain, inhibitory_gain)
     drive = (dt_ms / tau_ms) * inp
     counts = np.zeros(conn.n, dtype=np.int64)
@@ -238,7 +258,12 @@ def _simulate_spiking_numpy(conn, sensory, steps, dt_ms, tau_ms,
         refractory = np.where(refractory_mask, refractory - 1, refractory)
         v = np.where(refractory_mask, float(reset),
                      reset + (v - reset) * leak + drive + synaptic)
+        if silenced:
+            v[silenced] = reset
         spiked = np.flatnonzero((refractory == 0) & (v >= threshold))
+        if silenced and spiked.size:
+            spiked = np.array([i for i in spiked.tolist()
+                               if i not in _sil], dtype=np.int64)
         if spiked.size:
             counts[spiked] += 1
             v[spiked] = reset
@@ -254,6 +279,7 @@ def _simulate_spiking_numpy(conn, sensory, steps, dt_ms, tau_ms,
               "excitatory_gain": excitatory_gain,
               "inhibitory_gain": inhibitory_gain,
               "persistent_state": state is not None,
+              "silenced_ids": [conn.neurons[i].id for i in silenced],
               "engine": "numpy_scipy_csr"}
     carried = SpikeState(membrane=v.tolist(),
                          refractory=refractory.tolist(),
@@ -266,7 +292,8 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
                      dt_ms=1.0, tau_ms=20.0, threshold=1.0, reset=0.0,
                      refractory_steps=2, gain=3.0, input_gain=12.0,
                      excitatory_gain=1.0, inhibitory_gain=1.0,
-                     state: SpikeState | None = None) -> SpikeResult:
+                     state: SpikeState | None = None,
+                     silenced_ids=None) -> SpikeResult:
     """LIF spiking; numpy/scipy CSR engine when available (server
     requirements include scipy), stdlib loop otherwise. Same update
     rule either way; params["engine"] records which ran. The
@@ -287,10 +314,11 @@ def simulate_spiking(conn: Connectome, sensory: dict[str, float], steps=60,
             threshold=threshold, reset=reset,
             refractory_steps=refractory_steps, gain=gain,
             input_gain=input_gain, excitatory_gain=excitatory_gain,
-            inhibitory_gain=inhibitory_gain, state=state)
+            inhibitory_gain=inhibitory_gain, state=state,
+            silenced_ids=silenced_ids)
         result.params["engine"] = "stdlib"
         return result
     return _simulate_spiking_numpy(
         conn, sensory, steps, dt_ms, tau_ms, threshold, reset,
         refractory_steps, gain, input_gain, excitatory_gain,
-        inhibitory_gain, state)
+        inhibitory_gain, state, silenced_ids=silenced_ids)

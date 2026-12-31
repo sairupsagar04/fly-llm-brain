@@ -143,6 +143,70 @@ BILATERAL_COEFFICIENTS = {
 }
 CALIBRATION_KIND = "population_mean_interface_calibration_not_biology"
 INTERFACE_KIND = "interface_not_connectome_not_biology"
+# Pure-connectome mode (2026-12-31): every hand-set interface
+# STEERING term is disabled -- odor approach, learned-odor bias,
+# vision avoid, vision-centre tie-break, looming escape floor and
+# all gustatory valence terms (bitter turn/thrust/proboscis,
+# feeding/sweet proboscis). What remains is the graph population
+# readout through the labelled readout calibration (population
+# gains, measured cruise baselines, evoked-composite gains) plus
+# the climb actuator mapping; those scale graph output, they do
+# not inject a steering sign the graph did not produce, and they
+# stay labelled interface calibration -- pure mode is NOT a claim
+# of unmediated biology. Expect odor steering to fail in pure
+# mode on the MaleCNS extract (measured: the graph's odor turn
+# component is left-signed for odor on either side); that failure
+# is the point of the toggle and must be shown, not patched over.
+PURE_CONNECTOME_KIND = "pure_connectome_no_interface_steering"
+CALIBRATED_KIND = "calibrated_with_labelled_interface_steering"
+DISABLED_IN_PURE_MODE = (
+    "interface_odor", "interface_learned", "interface_vision",
+    "interface_vision_center", "interface_bitter",
+    "interface_looming", "interface_thrust_bitter",
+    "interface_feeding", "interface_sweet",
+    "interface_proboscis_bitter",
+)
+
+
+def _shares(connectome: float, interface: float) -> dict:
+    """|connectome| vs |interface| share of a command component.
+
+    Shares are of absolute magnitudes (signs can oppose); both are
+    None when both components are exactly ~0 -- a share of nothing
+    is not 50/50 and must not be invented.
+    """
+    denom = abs(connectome) + abs(interface)
+    if denom <= 1e-12:
+        return {"connectome_share": None, "interface_share": None}
+    return {"connectome_share": abs(connectome) / denom,
+            "interface_share": abs(interface) / denom}
+
+
+def pure_connectome_info() -> dict:
+    """Pure-mode contract for /health + tick payloads."""
+    return {
+        "kind": PURE_CONNECTOME_KIND,
+        "default": False,
+        "toggle": "WS {type: set_pure_connectome, on: bool}; "
+                  "decode_calibrated(pure_connectome=True); "
+                  "run_scenario(pure_connectome=True); "
+                  "CLI --pure-connectome",
+        "disabled_interface_terms": list(DISABLED_IN_PURE_MODE),
+        "still_applied": (
+            "labelled readout calibration only: population gains, "
+            "measured cruise baselines / evoked-composite gains, "
+            "command low-pass filter, climb actuator mapping. "
+            "These scale graph output; they inject no steering "
+            "sign. Pure mode is not unmediated biology."),
+        "expected_failure": (
+            "Odor approach steering is interface-carried on the "
+            "MaleCNS extract (graph odor turn component is "
+            "left-signed for odor on either side), so pure mode "
+            "is expected to turn wrong/no-way for odor-right. "
+            "Vision avoid and looming escape retain a real "
+            "connectome component. Shares ride every payload "
+            "(command_components.*.connectome_share)."),
+    }
 # Phase 6 MaleCNS escape calibration (measured 2026-12-30, interface
 # calibration NOT biology). Protocol: persistent ticks on the shipped
 # MaleCNS extract, cruise channels {vision_center: 0.255}, ticks
@@ -276,6 +340,7 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
         },
         "bilateral_coefficients": dict(BILATERAL_COEFFICIENTS),
         "bilateral_kind": INTERFACE_KIND,
+        "pure_connectome": pure_connectome_info(),
         "note": "Population gains, E/I rebalancing, the "
                 "bilateral-difference term (odor approach, vision "
                 "avoid, looming escape floor) and the gustatory "
@@ -324,7 +389,8 @@ def decode_motor(motor: dict) -> dict:
 def decode_calibrated(population: dict, channels: dict,
                       brain_source: str = "flywire",
                       mode: str = "rate",
-                      population_by_side: dict | None = None) -> dict:
+                      population_by_side: dict | None = None,
+                      pure_connectome: bool = False) -> dict:
     """Population-mean readout + labelled interface terms -> commands.
 
     ``population`` is ``motor_population_readout`` (mean per action);
@@ -336,6 +402,16 @@ def decode_calibrated(population: dict, channels: dict,
     bilateral term for graph output. ``total_raw`` is the clamped
     sum that feeds the command filter; ``pre_clamp_total`` keeps the
     unclamped sum so the split always adds up for audit.
+
+    ``pure_connectome=True`` disables EVERY interface steering term
+    (odor/learned/vision/vision-centre/bitter turn, looming escape
+    floor, bitter thrust, feeding/sweet/bitter proboscis): the
+    applied interface components are exactly 0.0, the would-be
+    values are kept under ``components.interface_disabled_would_be``
+    for audit, and ``steering_mode``/``pure_connectome``/per-command
+    ``connectome_share`` ride the result. Readout calibration
+    (gains/baselines) still scales graph output -- see
+    ``pure_connectome_info``.
     """
     g = lambda k: float(population.get(k, 0.0) or 0.0)
     ch = lambda k: _clamp(float(channels.get(k, 0.0) or 0.0), 0.0, 1.0)
@@ -424,6 +500,27 @@ def decode_calibrated(population: dict, channels: dict,
     proboscis_sweet = bil["sweet_proboscis"] * ch("taste_sweet") \
         * (1.0 - taste_bitter)
     proboscis_bitter = -bil["bitter_proboscis"] * taste_bitter
+    # Pure-connectome mode: zero every interface steering term
+    # BEFORE any total is formed, so no path (turn, escape,
+    # thrust, proboscis, and climb via thrust/escape) can leak a
+    # hand-set sign. Would-be values are audit-only.
+    interface_would_be = None
+    if pure_connectome:
+        interface_would_be = {
+            "interface_odor": turn_odor,
+            "interface_learned": turn_learned,
+            "interface_vision": turn_vision,
+            "interface_vision_center": turn_center,
+            "interface_bitter": turn_bitter,
+            "interface_looming": escape_looming,
+            "interface_thrust_bitter": thrust_bitter,
+            "interface_feeding": proboscis_feeding,
+            "interface_sweet": proboscis_sweet,
+            "interface_proboscis_bitter": proboscis_bitter,
+        }
+        turn_odor = turn_learned = turn_vision = turn_center = 0.0
+        turn_bitter = escape_looming = thrust_bitter = 0.0
+        proboscis_feeding = proboscis_sweet = proboscis_bitter = 0.0
     proboscis_pre = proboscis_conn + proboscis_feeding \
         + proboscis_sweet + proboscis_bitter
     proboscis = _clamp(proboscis_pre, 0.0, 1.0)
@@ -442,7 +539,22 @@ def decode_calibrated(population: dict, channels: dict,
     # under looming walk exceeds flight and would command a dive
     # during escape.
     climb = _clamp(0.55 * thrust_signed + 0.65 * escape - 0.2)
+    turn_iface = (turn_odor + turn_learned + turn_vision
+                  + turn_center + turn_bitter)
+    proboscis_iface = (proboscis_feeding + proboscis_sweet
+                       + proboscis_bitter)
+    steering_mode = (PURE_CONNECTOME_KIND if pure_connectome
+                     else CALIBRATED_KIND)
+    shares = {
+        "turn": _shares(turn_conn, turn_iface),
+        "escape": _shares(escape_conn, escape_looming),
+        "thrust": _shares(thrust_conn, thrust_bitter),
+        "proboscis_extend": _shares(proboscis_conn, proboscis_iface),
+    }
     return {
+        "pure_connectome": bool(pure_connectome),
+        "steering_mode": steering_mode,
+        "shares": shares,
         "turn": turn,
         "left_turn": _clamp(-turn, 0.0, 1.0),
         "right_turn": _clamp(turn, 0.0, 1.0),
@@ -457,6 +569,13 @@ def decode_calibrated(population: dict, channels: dict,
         "raw": dict(population),
         "components": {
             "kind": INTERFACE_KIND,
+            "pure_connectome": bool(pure_connectome),
+            "steering_mode": steering_mode,
+            "shares": shares,
+            "disabled_interface_terms": (
+                list(DISABLED_IN_PURE_MODE) if pure_connectome
+                else []),
+            "interface_disabled_would_be": interface_would_be,
             "turn": {
                 "connectome": turn_conn,
                 "readout": turn_readout,
@@ -468,9 +587,8 @@ def decode_calibrated(population: dict, channels: dict,
                 "interface_vision": turn_vision,
                 "interface_vision_center": turn_center,
                 "interface_bitter": turn_bitter,
-                "interface_total": turn_odor + turn_learned
-                                   + turn_vision + turn_center
-                                   + turn_bitter,
+                "interface_total": turn_iface,
+                **shares["turn"],
                 "pre_clamp_total": turn_pre,
                 "total_raw": turn,
             },
@@ -487,6 +605,7 @@ def decode_calibrated(population: dict, channels: dict,
                 "mode": mode_key,
                 "interface_looming": escape_looming,
                 "interface_total": escape_looming,
+                **shares["escape"],
                 "pre_clamp_total": escape_pre,
                 "total_raw": escape,
             },
@@ -494,6 +613,7 @@ def decode_calibrated(population: dict, channels: dict,
                 "connectome": thrust_conn,
                 "interface_bitter": thrust_bitter,
                 "interface_total": thrust_bitter,
+                **shares["thrust"],
                 "pre_clamp_total": thrust_pre,
                 "total_raw": thrust_signed,
             },
@@ -502,8 +622,8 @@ def decode_calibrated(population: dict, channels: dict,
                 "interface_feeding": proboscis_feeding,
                 "interface_sweet": proboscis_sweet,
                 "interface_bitter": proboscis_bitter,
-                "interface_total": proboscis_feeding + proboscis_sweet
-                                   + proboscis_bitter,
+                "interface_total": proboscis_iface,
+                **shares["proboscis_extend"],
                 "pre_clamp_total": proboscis_pre,
                 "total_raw": proboscis,
                 "kind": "modelled_feeding_interface_not_connectome",

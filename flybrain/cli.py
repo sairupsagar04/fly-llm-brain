@@ -63,6 +63,22 @@ def main(argv=None):
                    help="compare Ollama models as translators on edge cases and exit")
     p.add_argument("--run-log", metavar="PATH", help="append JSONL run artifact")
     p.add_argument("--trace-csv", metavar="PATH", help="write step-by-step activation trace CSV")
+    p.add_argument("--pure-connectome", action="store_true",
+                   help="disable ALL interface steering terms "
+                        "(odor/vision/looming/taste/learning); "
+                        "labelled, shares in output")
+    p.add_argument("--silence", metavar="NEURON_ID", action="append",
+                   default=[],
+                   help="silence a neuron id (activation zeroed "
+                        "every step); repeatable")
+    p.add_argument("--shuffle-bench", type=int, metavar="SEEDS",
+                   default=None,
+                   help="run real-vs-degree-preserving-shuffled "
+                        "benchmark with N seeds and exit")
+    p.add_argument("--inspect-neuron", metavar="NEURON_ID",
+                   default=None, help="print neuron inspect JSON and exit")
+    p.add_argument("--search-neurons", metavar="QUERY", default=None,
+                   help="search neurons by id/type/role and exit")
     p.add_argument("--top-pathways", action="store_true",
                    help="print strongest contributing edges + top motor chain")
     args = p.parse_args(argv)
@@ -111,6 +127,27 @@ def main(argv=None):
         print(f"Data load failed: {exc}", file=sys.stderr)
         return 2
 
+    if args.shuffle_bench:
+        from .shuffle_bench import run_shuffle_bench
+        print(json.dumps(run_shuffle_bench(
+            conn, brain_source=args.brain_source,
+            seeds=args.shuffle_bench), indent=2))
+        return 0
+    if args.inspect_neuron:
+        from .neuron_tools import inspect_neuron
+        try:
+            print(json.dumps(inspect_neuron(
+                conn, args.inspect_neuron,
+                silenced_ids=args.silence), indent=2))
+        except KeyError as exc:
+            print(f"Inspect failed: {exc}", file=sys.stderr); return 2
+        return 0
+    if args.search_neurons:
+        from .neuron_tools import search_neurons
+        print(json.dumps(search_neurons(
+            conn, args.search_neurons,
+            silenced_ids=args.silence), indent=2))
+        return 0
     if args.validate:
         print(json.dumps(conn.load_report, indent=2))
         return 0 if conn.load_report.get("valid") else 1
@@ -159,7 +196,9 @@ def main(argv=None):
                                return_sim=True, decay=cfg["decay"],
                                gain=cfg["gain"],
                                excitatory_gain=cfg["excitatory_gain"],
-                               inhibitory_gain=cfg["inhibitory_gain"])
+                               inhibitory_gain=cfg["inhibitory_gain"],
+                               pure_connectome=args.pure_connectome,
+                               silenced_ids=args.silence or None)
     if args.run_log:
         rec = append_run_log(args.run_log, result.to_dict(), config=cfg,
                              seed=cfg["seed"])
@@ -194,6 +233,8 @@ def main(argv=None):
     d = result.commands
     print(f"Decoder: turn={d['turn']:+.3f} thrust={d['thrust_signed']:+.3f} "
           f"escape={d['escape']:.3f} climb={d['climb']:+.3f}")
+    print(f"Steering mode: {result.steering_mode} "
+          f"shares={result.command_shares}")
     print(f"\nInterpretation ({result.interpretation_provenance}):\n{result.interpretation}")
     return 0
 

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef } from 'react'
+import { Suspense, lazy, useEffect, useRef, useState } from 'react'
 const FlyEnvironment = lazy(() => import('./components/scene/FlyEnvironment'))
 import BrainBoard from './components/panel/BrainBoard'
 import TacticalToolbar from './components/hud/TacticalToolbar'
@@ -6,6 +6,7 @@ import MissionHud from './components/hud/MissionHud'
 import CausalityHud from './components/hud/CausalityHud'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
+import { decodeShareParams } from './sim/lab'
 import {
   acceptBackendPayload, backendRef, isBrowserOwnedMode, poseBuffer,
   serverClock, simRef, useSimStore,
@@ -19,7 +20,13 @@ export default function App() {
   const state = useSimStore(s => s.state)
   const looming = useSimStore(s => s.sensory.looming)
   const source = useSimStore(s => s.source)
+  const connection = useSimStore(s => s.connection)
+  const pendingChallenge = useSimStore(s => s.pendingChallenge)
+  const controlMode = useSimStore(s => s.controlMode)
+  const [drawerOpen, setDrawerOpen] = useState(false)
   const clientRef = useRef<ReturnType<typeof connectBackend> | null>(null)
+  const autoStartedRef = useRef(false)
+  const liveStartedRef = useRef(false)
 
   useEffect(() => {
     const client = connectBackend(
@@ -75,6 +82,7 @@ export default function App() {
         // spawn whenever the socket dropped.
       },
       h => useSimStore.getState().setHealth(h),
+      n => useSimStore.getState().setNeuronInspect(n),
     )
     clientRef.current = client
     backendRef.send = client.send
@@ -82,6 +90,38 @@ export default function App() {
     return () => { backendRef.send = null; client.close() }
   }, [])
   useEffect(() => { clientRef.current?.setSource(source) }, [source])
+  // Share-link replay: ?seed=&scenario= decoded once on open; the
+  // challenge itself starts when the live backend connects (below).
+  useEffect(() => {
+    const { seed, scenario } = decodeShareParams(window.location.search)
+    if (seed !== null || scenario !== null) {
+      useSimStore.getState().setReplay(seed, scenario)
+    }
+  }, [])
+  // Fly moving on open: once the link settles (live or browser
+  // fallback), unpause — a previous session/viewer may have left
+  // the shared backend paused. ?freeze=1 screenshots opt out.
+  // A queued shared challenge then auto-starts on the live backend.
+  useEffect(() => {
+    if (freeze || connection === 'connecting') return
+    const st = useSimStore.getState()
+    if (!autoStartedRef.current) {
+      autoStartedRef.current = true
+      st.ensureRunning()
+    }
+    const live = connection === 'connected' ||
+      connection === 'connectome-only'
+    if (live && !liveStartedRef.current) {
+      // The mock-settle unpause may have been dropped (socket not
+      // open yet); re-send once the backend is actually listening.
+      liveStartedRef.current = true
+      st.ensureRunning()
+    }
+    if (live && pendingChallenge &&
+        controlMode !== 'evolved_mlp' && controlMode !== 'reflex_baseline') {
+      st.startChallenge(pendingChallenge.id, pendingChallenge.seed)
+    }
+  }, [connection, pendingChallenge, controlMode])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
@@ -130,7 +170,14 @@ export default function App() {
         <DevMeter />
         <TacticalToolbar />
       </section>
-      <aside className="rail flex-[2] min-w-[280px]" aria-label="Brain signal and LLM reasoning board">
+      <aside className={`rail flex-[2] min-w-[280px]${drawerOpen ? ' is-open' : ''}`}
+        aria-label="Brain signal and LLM reasoning board">
+        <button type="button" className="drawer-handle"
+          aria-expanded={drawerOpen}
+          onClick={() => setDrawerOpen(o => !o)}>
+          <span className="drawer-grip" aria-hidden />
+          Fly Connectome Lab — brain panel {drawerOpen ? '▾' : '▴'}
+        </button>
         <BrainBoard />
       </aside>
     </main>

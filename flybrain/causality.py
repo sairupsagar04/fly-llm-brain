@@ -120,7 +120,8 @@ def _share(connectome: float, interface: float):
 
 def causality_payload(*, tick, state, mode, brain_source, sensory,
                       channels, conn, final, components, commands,
-                      commands_raw, gf_cut) -> dict:
+                      commands_raw, gf_cut,
+                      pure_connectome=False, silenced_ids=()) -> dict:
     """One tick's sensor -> pool -> component -> command trace."""
     pools = pool_means(conn, final)
     turn = components.get("turn", {})
@@ -134,6 +135,9 @@ def causality_payload(*, tick, state, mode, brain_source, sensory,
         "mode": mode,
         "brain_source": brain_source,
         "gf_cut": bool(gf_cut),
+        "pure_connectome": bool(pure_connectome),
+        "steering_mode": components.get("steering_mode"),
+        "silenced_ids": sorted(silenced_ids or ()),
         "sensors": {
             k: _round(sensory.get(k, 0.0))
             for k in ("odor_left", "odor_right", "vision_left",
@@ -196,7 +200,12 @@ def causality_payload(*, tick, state, mode, brain_source, sensory,
             "Interface components are hand-set decoder terms, not "
             "connectome output and not biology; where their share "
             "is high, they — not the graph — dominate that command. "
-            "Activity is modelled; wiring is the loaded extract."),
+            + ("PURE-CONNECTOME MODE: all interface steering terms "
+               "are disabled (applied interface = 0); shares show "
+               "what the graph alone produces, including failures "
+               "(odor sign is interface-carried on MaleCNS). "
+               if pure_connectome else "")
+            + "Activity is modelled; wiring is the loaded extract."),
     }
 
 

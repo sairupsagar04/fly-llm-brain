@@ -1,5 +1,23 @@
 # Data license & attribution
 
+## Licence split (read this first)
+
+This repo is **not** under one licence. Code and data are split:
+
+| Part | Licence | Where |
+|---|---|---|
+| Source code (`flybrain/`, `frontend/`, `tools/`, `tests/`) and docs | MIT — Copyright (c) 2026 Kunuku Sai Rup Sagar. **Assumption stated 2026-12-31:** this is Arc's project and MIT is the intended code licence; if Arc wants a different code licence, replace `LICENSE` and this row together. | [`LICENSE`](LICENSE) |
+| MaleCNS v1.0 extract (`data-malecns/`, the default brain) | **CC BY 4.0** — attribution required, commercial use permitted under the licence terms | below |
+| FlyWire FAFB v783 extract (`data-flywire/`, selectable) | **CC BY-NC 4.0** — attribution required, **non-commercial use only** | below |
+| Synthetic sample (`data/`, 108 neurons) | No external licence applies; hand-designed toy circuit, covered by the MIT code licence above | below |
+
+Practical consequence: the MIT code licence does **not** grant
+commercial rights over the FlyWire extract. Anyone redistributing
+this repo commercially must drop `data-flywire/` (or get FlyWire's
+permission) and keep the MaleCNS CC BY 4.0 attribution. The MIT
+licence also does not cover the upstream datasets themselves — only
+the code and documentation written for this project.
+
 ## FlyWire FAFB v783 subcircuit (`data-flywire/`)
 
 `data-flywire/connections.csv`, `data-flywire/neurons.json` and

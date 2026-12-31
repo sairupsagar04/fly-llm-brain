@@ -1,4 +1,5 @@
 import ConnectomeMiniGraph from './ConnectomeMiniGraph'
+import LabPanel from './LabPanel'
 import { memo, useCallback, useEffect, useState } from 'react'
 import {
   backendRef, derivePills, isBrowserOwnedMode, useSimStore, type ControlMode,
@@ -142,7 +143,7 @@ export default function BrainBoard() {
         <div className="ledger-title-row">
           <div>
             <h1>Fly-LLM-Brain</h1>
-            <p className="ledger-sub">Drosophila · meadow · connectome + LLM</p>
+            <p className="ledger-sub">Fly Connectome Lab · Drosophila · meadow</p>
           </div>
           <span className={`state-badge badge-${state}`}>{state}</span>
         </div>
@@ -227,6 +228,8 @@ export default function BrainBoard() {
         )}
       </header>
 
+      <LabPanel />
+
       {(training.enabled || isBrowserOwnedMode(controlMode)) && (
       <Section label="Training"
         title={training.enabled ? `TRAINING ${training.speed}x` : 'LIVE'}>
@@ -243,7 +246,7 @@ export default function BrainBoard() {
       </Section>
       )}
 
-      <Section title={<>CONNECTOME <span className="exc">— exc</span> <span className="inh">— inh</span></>}>
+      <Section label="Live neuron graph" title={<>LIVE NEURON GRAPH <span className="exc">— exc</span> <span className="inh">— inh</span></>}>
         <ConnectomeMiniGraph />
       </Section>
 

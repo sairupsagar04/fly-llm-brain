@@ -8,7 +8,12 @@ from .connectome import (CHANNELS, Connectome, Neuron, channel_coverage,
                          simulate, sensory_from_modalities,
                          transmitter_sign, validate_connectome)
 from .decoder import (CommandFilter, calibration_info, decode_calibrated,
-                      decode_motor, filter_info, pathways_payload)
+                      decode_motor, filter_info, pathways_payload,
+                      pure_connectome_info)
+from .neuron_tools import (inspect_neuron, neuron_ids_by_name,
+                           search_neurons)
+from .shuffle_bench import (degree_preserving_shuffle,
+                            run_shuffle_bench, shuffle_invariants)
 from .model_compare import EDGE_CASES, compare_models
 from .pipeline import run_scenario, RunResult
 from .runlog import append_run_log, run_fingerprint, write_trace_csv
@@ -28,4 +33,8 @@ __all__ = ["Connectome", "Neuron", "load_connectome", "simulate",
            "run_fingerprint", "write_trace_csv", "CHANNELS",
            "channel_coverage", "sensory_from_channels", "decode_motor",
            "pathways_payload", "CommandFilter", "filter_info", "SpikeState",
-           "decode_calibrated", "calibration_info"]
+           "decode_calibrated", "calibration_info",
+           "pure_connectome_info", "inspect_neuron",
+           "search_neurons", "neuron_ids_by_name",
+           "degree_preserving_shuffle", "shuffle_invariants",
+           "run_shuffle_bench"]

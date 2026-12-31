@@ -1,25 +1,42 @@
-import { useSimStore, type PathwayNode } from '../../store/useSimStore'
-import { Bar, Notice } from '../../ui/primitives'
+import { useSimStore } from '../../store/useSimStore'
+import { Bar, Button, Notice } from '../../ui/primitives'
 import { tokens } from '../../ui/tokens'
+import {
+  causalityGraph, pathwayGraph,
+  type GraphColumn, type GraphNode, type NeuronGraph,
+} from '../../sim/lab'
+import { fmt } from '../../sim/causality'
 
 export { Bar }
 
-const COL_X = { sensory: 34, interneuron: 132, motor: 230 } as const
-const shortLabel = (n: PathwayNode) =>
-  (n.label || n.id).replace('vision_', 'vis_').replace('odor_', 'odor_')
-    .replace('escape_jump', 'ESCAPE').replace('proboscis_extend', 'PROB')
-    .slice(0, 10).toUpperCase()
+const COL_X: Record<GraphColumn, number> = { sensory: 38, pool: 132, motor: 226 }
+const COL_LABEL: Record<GraphColumn, string> = {
+  sensory: 'SENSORY', pool: 'POOL / RELAY', motor: 'MOTOR',
+}
+const shortLabel = (n: GraphNode) =>
+  n.label.replace('vision_', 'vis_').replace('escape_jump', 'ESCAPE')
+    .replace('proboscis_extend', 'PROB').slice(0, 12).toUpperCase()
 
 /**
- * Data-driven connectome diagram: nodes/edges are the backend's real
- * top contributing pathways (w * a_pre, with synaptic sign). When no
- * backend pathways exist (browser fallback), it says so instead of
- * drawing a hard-coded fake graph.
+ * Live neuron graph (SVG): sensory -> pool/relay -> motor.
+ * Source, in order: backend top pathways (real neuron ids, top
+ * motor chain highlighted) else the causality payload (named pools
+ * with population means/counts, strongest live chain highlighted).
+ * Clicking a node requests a backend inspect (type / inputs /
+ * outputs / activity) and pool nodes can be silenced. When neither
+ * payload exists (browser fallback) it says so — no fake graph.
  */
 export default function ConnectomeMiniGraph() {
   const m = useSimStore(x => x.motor)
   const pathways = useSimStore(x => x.pathways)
+  const causality = useSimStore(x => x.causality)
   const connection = useSimStore(x => x.connection)
+  const selected = useSimStore(x => x.selectedNeuron)
+  const inspect = useSimStore(x => x.neuronInspect)
+  const inspectPending = useSimStore(x => x.inspectPending)
+  const silenced = useSimStore(x => x.silencedNeurons)
+  const { inspectNeuron, toggleSilenceNeuron } = useSimStore.getState()
+  const live = connection === 'connected' || connection === 'connectome-only'
 
   const bars = (
     <div className="motor-bars">
@@ -30,75 +47,177 @@ export default function ConnectomeMiniGraph() {
     </div>
   )
 
-  if (!pathways || (connection !== 'connected' && connection !== 'connectome-only')) {
+  const graph: NeuronGraph | null = !live ? null
+    : pathways && pathways.nodes.length > 0 ? pathwayGraph(pathways)
+    : causality ? causalityGraph(causality)
+    : null
+
+  if (!graph) {
     return (
       <div>
         <Notice>
-          No connectome pathways — browser fallback is steering
-          (MLP/reflex). Start the backend for the real graph.
+          No live neuron graph — browser fallback is steering
+          (MLP/reflex) and has no neuron pools, so none are faked.
+          Start the backend for the real graph.
         </Notice>
         {bars}
       </div>
     )
   }
 
-  const byRole = { sensory: [] as PathwayNode[], interneuron: [] as PathwayNode[], motor: [] as PathwayNode[] }
-  for (const n of pathways.nodes) {
-    const role = (n.role in byRole ? n.role : 'interneuron') as keyof typeof byRole
-    if (byRole[role].length < 6) byRole[role].push(n)
+  const byCol: Record<GraphColumn, GraphNode[]> = {
+    sensory: [], pool: [], motor: [],
   }
-  const pos = new Map<string, { x: number; y: number; node: PathwayNode }>()
-  for (const role of Object.keys(byRole) as (keyof typeof byRole)[]) {
-    const list = byRole[role]
+  for (const n of graph.nodes) byCol[n.column].push(n)
+  const rows = Math.max(1, ...Object.values(byCol).map(l => l.length))
+  const height = Math.max(120, rows * 30 + 34)
+  const pos = new Map<string, { x: number; y: number; node: GraphNode }>()
+  for (const col of Object.keys(byCol) as GraphColumn[]) {
+    const list = byCol[col]
     list.forEach((node, i) => {
       pos.set(node.id, {
-        x: COL_X[role],
-        y: list.length === 1 ? 88 : 24 + (i * 128) / Math.max(1, list.length - 1),
+        x: COL_X[col],
+        y: list.length === 1 ? height / 2 + 6
+          : 30 + (i * (height - 58)) / Math.max(1, list.length - 1),
         node,
       })
     })
   }
-  const maxContrib = Math.max(0.001, ...pathways.edges.map(e => Math.abs(e.contribution)))
+  const maxW = Math.max(0.001, ...graph.edges.map(e => e.weight))
+  const sel = selected // panel persists if node rotates out of top pathways
+  const selSilenced = sel ? !!silenced[sel.id] : false
+
   return (
     <div>
-      <svg viewBox="0 0 264 182" style={{ height: 142, width: '100%' }} role="img"
-        aria-label="Live connectome top pathways: sensory to interneuron to motor">
-        <text x={34} y={11} textAnchor="middle" fontSize={8} fontFamily={tokens.mono} fill={tokens.muted}>SENSORY</text>
-        <text x={132} y={11} textAnchor="middle" fontSize={8} fontFamily={tokens.mono} fill={tokens.muted}>RELAY</text>
-        <text x={230} y={11} textAnchor="middle" fontSize={8} fontFamily={tokens.mono} fill={tokens.muted}>MOTOR</text>
-        {pathways.edges.map((e, i) => {
+      <svg viewBox={`0 0 264 ${height}`} className="neuron-graph" role="group"
+        aria-label="Live neuron graph: sensory to pool to motor. Activate a node to inspect it.">
+        {(Object.keys(COL_X) as GraphColumn[]).map(col => (
+          <text key={col} x={COL_X[col]} y={11} textAnchor="middle"
+            fontSize={8} fontFamily={tokens.mono} fill={tokens.muted}>
+            {COL_LABEL[col]}
+          </text>
+        ))}
+        {graph.edges.map((e, i) => {
           const a = pos.get(e.pre), b = pos.get(e.post)
           if (!a || !b) return null
-          const strength = Math.abs(e.contribution) / maxContrib
+          const strength = Math.min(1, e.weight / maxW)
           return (
             <line key={i} x1={a.x + 11} y1={a.y} x2={b.x - 11} y2={b.y}
-              stroke={e.sign >= 0 ? tokens.accent : tokens.coral}
-              strokeWidth={0.7 + strength * 3} opacity={0.15 + strength * 0.85}>
-              <title>{`${e.pre} → ${e.post} w=${e.weight} ${e.transmitter || ''} contrib=${e.contribution}`}</title>
+              className={e.highlighted ? 'graph-edge is-highlighted' : 'graph-edge'}
+              stroke={e.highlighted ? tokens.amber
+                : e.sign >= 0 ? tokens.accent : tokens.coral}
+              strokeWidth={e.highlighted ? 2.6 : 0.7 + strength * 2.4}
+              opacity={e.highlighted ? 1 : 0.15 + strength * 0.7}>
+              <title>{`${e.pre} → ${e.post}`}</title>
             </line>
           )
         })}
         {[...pos.values()].map(({ x, y, node }) => {
-          const v = Math.min(1, Math.abs(node.activation))
-          const color = node.activation < 0 ? tokens.coral
-            : node.role === 'motor' ? tokens.amber : tokens.accent
+          const v = Math.min(1, Math.abs(node.activation ?? 0))
+          const isSel = sel?.id === node.id
+          const isSilenced = !!silenced[node.id]
+          const color = isSilenced ? tokens.muted
+            : (node.activation ?? 0) < 0 ? tokens.coral
+            : node.column === 'motor' ? tokens.amber : tokens.accent
           return (
-            <g key={node.id}>
-              <circle cx={x} cy={y} r={10.5} fill={tokens.surface} stroke={tokens.ink} strokeWidth={1} />
-              <circle cx={x} cy={y} r={3.5 + v * 5.5} fill={color} opacity={0.25 + v * 0.75} />
+            <g key={node.id} className="graph-node" tabIndex={0} role="button"
+              aria-label={`Inspect ${node.label}`}
+              aria-pressed={isSel}
+              onClick={() => inspectNeuron(node)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault(); inspectNeuron(node)
+                }
+              }}>
+              <circle cx={x} cy={y} r={13} fill="transparent" />
+              <circle cx={x} cy={y} r={10.5} fill={tokens.surface}
+                stroke={isSel ? tokens.amber : tokens.ink}
+                strokeWidth={isSel ? 2.2 : 1}
+                strokeDasharray={isSilenced ? '3 2' : undefined} />
+              <circle cx={x} cy={y} r={3.5 + v * 5.5} fill={color}
+                opacity={0.25 + v * 0.75} />
+              {isSilenced && (
+                <line x1={x - 8} y1={y + 8} x2={x + 8} y2={y - 8}
+                  stroke={tokens.coral} strokeWidth={1.6} />
+              )}
               <text x={x} y={y + 21} textAnchor="middle" fontSize={7.5}
-                fontFamily={tokens.mono} fill={tokens.ink}>
+                fontFamily={tokens.mono}
+                fill={isSel ? tokens.amber : tokens.ink}>
                 {shortLabel(node)}
               </text>
-              <title>{`${node.id} (${node.role}) activation=${node.activation}`}</title>
+              <title>
+                {`${node.label} (${node.id}) ${node.column}` +
+                  ` activity=${fmt(node.activation)}` +
+                  (node.count != null ? ` · ${node.count} neurons` : '') +
+                  (isSilenced ? ' · SILENCED' : '') + ' — click to inspect'}
+              </title>
             </g>
           )
         })}
       </svg>
       <p className="graph-note">
-        top {pathways.edges.length} contributing edges (w·a) · chain{' '}
-        {pathways.top_motor_chain.join(' → ') || '—'}
+        {graph.source === 'pathways'
+          ? `top ${graph.edges.length} contributing edges (w·a)`
+          : 'causality pools (population means)'} · {graph.highlightLabel}
+        {' '}· click a node to inspect
       </p>
+      {sel && (
+        <div className="neuron-inspect" role="status"
+          aria-label={`Neuron inspect: ${sel.label}`}>
+          <p className="mission-title">
+            {inspect?.label ?? sel.label}
+            <span className="fineprint">
+              {' '}id {sel.id} · {inspect?.type || sel.column}
+              {inspect?.role ? ` · ${inspect.role}` : ''}
+              {sel.count != null ? ` · pool of ${sel.count}` : ''}
+            </span>
+          </p>
+          <p className="mission-metrics">
+            activity {fmt(inspect?.activity ?? sel.activation)}
+            {selSilenced ? ' · SILENCED' : ''}
+            {inspectPending && !inspect
+              ? ' · inspect requested — waiting for backend neuron_inspect…'
+              : ''}
+          </p>
+          {inspect && inspect.id === sel.id ? (
+            <>
+              <p className="fineprint">
+                inputs ({inspect.inputs.length}):{' '}
+                {inspect.inputs.slice(0, 8).map(l =>
+                  `${l.label}${l.weight != null ? ` w=${l.weight}` : ''}` +
+                  `${l.transmitter ? ` ${l.transmitter}` : ''}`).join(' · ')
+                  || 'none reported'}
+              </p>
+              <p className="fineprint">
+                outputs ({inspect.outputs.length}):{' '}
+                {inspect.outputs.slice(0, 8).map(l =>
+                  `${l.label}${l.weight != null ? ` w=${l.weight}` : ''}` +
+                  `${l.transmitter ? ` ${l.transmitter}` : ''}`).join(' · ')
+                  || 'none reported'}
+              </p>
+              {inspect.note && <p className="fineprint">{inspect.note}</p>}
+            </>
+          ) : !inspectPending && (
+            <p className="fineprint">
+              No inspect payload yet — backend may not support
+              inspect_neuron yet; local readout above is payload data only.
+            </p>
+          )}
+          <div className="scenario-row">
+            <Button variant={selSilenced ? 'primary' : 'danger'}
+              disabled={!sel.silenceable}
+              onClick={() => toggleSilenceNeuron(sel.id)}>
+              {selSilenced ? 'Unsilence neuron' : 'Silence neuron'}
+            </Button>
+            <Button onClick={() => inspectNeuron(sel)}>Re-inspect</Button>
+          </div>
+          {!sel.silenceable && (
+            <p className="fineprint">
+              Sensor/motor readouts cannot be silenced — pick a pool/relay node.
+            </p>
+          )}
+        </div>
+      )}
       {bars}
     </div>
   )

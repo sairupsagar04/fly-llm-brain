@@ -182,3 +182,32 @@ describe('normalizePayload LLM truth fields', () => {
       [{ tick: 41, seq: 1041, text: 't=41 | backend note' }])
   })
 })
+
+describe('Connectome Lab contract (defensive)', () => {
+  it('parses pure_connectome + shuffle_bench + neuron_inspect from tick', () => {
+    const p = normalizePayload({
+      ...baseTick, pure_connectome: true,
+      shuffle_bench: { real: { escape_rate: 0.8 },
+                       shuffled: { escape_rate: 0.3 }, trials: 20 },
+      neuron_inspect: { id: 'lplc2', type: 'LPLC2', activity: 0.5,
+                        inputs: [{ id: 'a', weight: 3 }], outputs: ['b'] },
+    })!
+    expect(p.pureConnectome).toBe(true)
+    expect(p.shuffleBench?.rows[0]).toEqual(
+      { label: 'escape_rate', real: 0.8, shuffled: 0.3, delta: 0.5 })
+    expect(p.neuronInspect?.type).toBe('LPLC2')
+    expect(p.neuronInspect?.outputs[0].id).toBe('b')
+  })
+  it('absent lab fields stay undefined; health carries shuffle_bench', () => {
+    const p = normalizePayload(baseTick)!
+    expect(p.pureConnectome).toBeUndefined()
+    expect(p.shuffleBench).toBeUndefined()
+    expect(p.neuronInspect).toBeUndefined()
+    const h = parseHealth({ shuffle_bench: { rows: [
+      { metric: 'forage', real: 0.6, shuffled: 0.2 }] },
+      pure_connectome: false })
+    expect(h.shuffle_bench?.rows[0].delta).toBeCloseTo(0.4)
+    expect(h.pure_connectome).toBe(false)
+    expect(parseHealth({}).shuffle_bench).toBeNull()
+  })
+})

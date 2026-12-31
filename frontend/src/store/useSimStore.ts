@@ -19,6 +19,11 @@ import {
   IDLE_TRIAL, type CausalityTrace, type TrialKind, type TrialState,
 } from '../sim/causality'
 import { IDLE_LEARNING, type LearningState } from '../sim/learning'
+import {
+  CHALLENGES, neuronIdForWire,
+  type ChallengeId, type GraphNode, type NeuronInspect, type ShuffleBench,
+} from '../sim/lab'
+export type { ChallengeId, GraphNode, NeuronInspect, ShuffleBench }
 export type { LearningState }
 export type { CausalityTrace, TrialKind, TrialState }
 export type { GfExperimentState, HonestyInfo, ValidationRow }
@@ -66,6 +71,9 @@ export interface BackendHealth {
   warnings?: string[]
   validation_panel?: ValidationRow[] | null
   honesty?: HonestyInfo | null
+  /** Connectome Lab contract — optional until backend ships them. */
+  pure_connectome?: boolean | null
+  shuffle_bench?: ShuffleBench | null
 }
 export type SourceMode = 'auto' | 'live' | 'mock'
 export type ConnectionState = 'mock' | 'connected' | 'connecting' | 'connectome-only'
@@ -96,6 +104,9 @@ export interface TickPayload {
   learning?: LearningState
   proboscisExtend?: number
   pathways?: Pathways
+  pureConnectome?: boolean
+  shuffleBench?: ShuffleBench
+  neuronInspect?: NeuronInspect
   mode?: ControlMode
   motor_raw?: Record<string, number>
   world?: {
@@ -458,13 +469,32 @@ interface SimStore {
   learning: LearningState
   runLearning: () => void
   resetLearning: () => void
+  /** Pure connectome: labelled interface term zeroed server-side. */
+  pureConnectome: boolean
+  togglePureConnectome: () => void
+  shuffleBench: ShuffleBench | null
+  selectedNeuron: GraphNode | null
+  neuronInspect: NeuronInspect | null
+  inspectPending: boolean
+  silencedNeurons: Record<string, boolean>
+  inspectNeuron: (node: GraphNode) => void
+  setNeuronInspect: (n: NeuronInspect) => void
+  toggleSilenceNeuron: (id: string) => void
+  challenge: ChallengeId | null
+  replaySeed: number | null
+  /** Shared-link challenge waiting for the live backend. */
+  pendingChallenge: { id: ChallengeId; seed: number | null } | null
+  setReplay: (seed: number | null, scenario: ChallengeId | null) => void
+  startChallenge: (id: ChallengeId, seed?: number | null) => void
+  /** Fly moving on open: unpause locally + tell the backend. */
+  ensureRunning: () => void
   /** Armed viewer trial: next scene click places this stimulus
    *  and the backend measures the outcome. Null = plain placement. */
   trialArm: TrialKind | null
   armTrial: (k: TrialKind | null) => void
   randomTrial: () => void
   stopTrial: () => void
-  startMission: (m: MissionId | 'demo') => void
+  startMission: (m: MissionId | 'demo', seed?: number | null) => void
   stopMission: () => void
   toggleGfCut: () => void
   runGfExperiment: () => void
@@ -532,6 +562,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
   trial: IDLE_TRIAL,
   learning: IDLE_LEARNING,
   trialArm: null,
+  pureConnectome: false,
+  shuffleBench: null,
+  selectedNeuron: null,
+  neuronInspect: null,
+  inspectPending: false,
+  silencedNeurons: {},
+  challenge: null,
+  replaySeed: null,
+  pendingChallenge: null,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
@@ -582,6 +621,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
         || p.mission.stage !== cur.mission.stage
         || p.mission.mission !== cur.mission.mission)) ||
       (p.trial != null && p.trial.phase !== cur.trial.phase) ||
+      (p.pureConnectome != null && p.pureConnectome !== cur.pureConnectome) ||
+      p.neuronInspect != null ||
       // Pill truth: a non-offline payload while the connection pill
       // sits degraded must publish now, not at the next 10 Hz slot.
       (origin === 'backend' && cur.connection === 'connectome-only' &&
@@ -621,6 +662,14 @@ export const useSimStore = create<SimStore>((set, get) => ({
       causality: p.causality ?? s.causality,
       trial: p.trial ?? s.trial,
       learning: p.learning ?? s.learning,
+      pureConnectome: p.pureConnectome ?? s.pureConnectome,
+      shuffleBench: p.shuffleBench ?? s.shuffleBench,
+      neuronInspect: p.neuronInspect ?? s.neuronInspect,
+      inspectPending: p.neuronInspect ? false : s.inspectPending,
+      silencedNeurons: p.neuronInspect?.silenced != null
+        ? { ...s.silencedNeurons,
+            [p.neuronInspect.id]: p.neuronInspect.silenced }
+        : s.silencedNeurons,
       connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
@@ -754,6 +803,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
       health, connection,
       backendMode: health.mode ?? s.backendMode,
       decoder: health.decoder ?? s.decoder,
+      pureConnectome: health.pure_connectome ?? s.pureConnectome,
+      shuffleBench: health.shuffle_bench ?? s.shuffleBench,
     }
   }),
   setPlacement: (placement) => {
@@ -952,11 +1003,13 @@ export const useSimStore = create<SimStore>((set, get) => ({
       progress: { done: 0, total: 60 } } })
     get().logEvent('giant-fiber experiment started (intact vs cut)')
   },
-  startMission: (mission) => {
+  startMission: (mission, seed) => {
     // Backend owns mission state/scoring; local click only sends
     // the mutation. In browser fallback there is no mission engine,
-    // and the HUD says so instead of faking one locally.
-    sendMut({ type: 'start_mission', mission })
+    // and the HUD says so instead of faking one locally. Seed rides
+    // along for share-link replay; older backends ignore it.
+    sendMut({ type: 'start_mission', mission,
+              ...(seed != null ? { seed } : {}) })
     placementGhostRef.point = null
     set({ placement: 'none', paused: false })
     get().logEvent(mission === 'demo'
@@ -1000,6 +1053,72 @@ export const useSimStore = create<SimStore>((set, get) => ({
     sendMut({ type: 'stop_trial' })
     set({ trial: IDLE_TRIAL, trialArm: null })
     get().logEvent('trial stopped')
+  },
+  togglePureConnectome: () => {
+    const value = !get().pureConnectome
+    sendMut({ type: 'set_pure_connectome', value })
+    set({ pureConnectome: value })
+    get().logEvent(value
+      ? 'PURE CONNECTOME on — labelled interface term zeroed (connectome only)'
+      : 'pure connectome off — interface term restored')
+  },
+  inspectNeuron: (node) => {
+    sendMut({ type: 'inspect_neuron', id: neuronIdForWire(node.id) })
+    set({ selectedNeuron: node, inspectPending: true,
+          neuronInspect: get().neuronInspect?.id === node.id
+            ? get().neuronInspect : null })
+    setTimeout(() => {
+      if (get().selectedNeuron?.id === node.id && get().inspectPending) {
+        set({ inspectPending: false })
+      }
+    }, 6000)
+  },
+  setNeuronInspect: (neuronInspect) => set(s => ({
+    neuronInspect, inspectPending: false,
+    silencedNeurons: neuronInspect.silenced != null
+      ? { ...s.silencedNeurons, [neuronInspect.id]: neuronInspect.silenced }
+      : s.silencedNeurons,
+  })),
+  toggleSilenceNeuron: (id) => {
+    const silenced = !get().silencedNeurons[id]
+    sendMut({ type: 'silence_neuron', id: neuronIdForWire(id), silenced })
+    set(s => ({ silencedNeurons: { ...s.silencedNeurons, [id]: silenced } }))
+    get().logEvent(silenced ? `silenced neuron ${id}` : `unsilenced neuron ${id}`)
+    // Re-inspect so type/activity/inputs reflect the silenced state.
+    const node = get().selectedNeuron
+    if (node && node.id === id) get().inspectNeuron(node)
+  },
+  setReplay: (seed, scenario) => set({
+    replaySeed: seed,
+    challenge: scenario ?? get().challenge,
+    pendingChallenge: scenario ? { id: scenario, seed } : null,
+  }),
+  startChallenge: (id, seed) => {
+    const def = CHALLENGES.find(c => c.id === id)
+    if (!def) return
+    const useSeed = seed ?? get().replaySeed
+      ?? Math.floor(Math.random() * 1_000_000)
+    set({ challenge: id, replaySeed: useSeed, pendingChallenge: null })
+    // Reflect seed+scenario in the URL so the address bar itself is
+    // the shareable replay link (no reload).
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href)
+      url.searchParams.set('seed', String(useSeed))
+      url.searchParams.set('scenario', id)
+      window.history.replaceState(null, '', url.toString())
+    }
+    get().ensureRunning()
+    get().startMission(def.mission, useSeed)
+    if (id === 'conflict') {
+      // Food choice + threat: spawn the looming threat over the
+      // choice mission (existing spawn_threat control).
+      get().triggerThreat()
+    }
+    get().logEvent(`challenge started: ${def.label} (seed ${useSeed})`)
+  },
+  ensureRunning: () => {
+    if (get().paused) set({ paused: false })
+    sendMut({ type: 'pause', paused: false })
   },
   togglePause: () => {
     const paused = !get().paused

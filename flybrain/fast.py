@@ -9,14 +9,14 @@ clear message and the stdlib path remains the default.
 """
 from __future__ import annotations
 import math
-from .connectome import Connectome, SimResult
+from .connectome import Connectome, SimResult, silenced_indices
 
 _CSR_CACHE: dict = {}
 
 
 def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
                   gain=1.6, excitatory_gain=1.0, inhibitory_gain=1.0,
-                  initial=None) -> SimResult:
+                  initial=None, silenced_ids=None) -> SimResult:
     """Vectorised twin of connectome.simulate, incl. ``initial`` carry.
 
     ``initial`` is the previous call's activation vector (Phase 1
@@ -61,9 +61,15 @@ def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
                 f"initial activation shape {a.shape} != ({conn.n},)")
         if not np.all(np.isfinite(a)):
             raise ValueError("initial activation contains non-finite values")
+    silenced = silenced_indices(conn, silenced_ids)
+    if silenced:
+        a[silenced] = 0.0
+        inp[silenced] = 0.0
     hist, sat = [], []
     for _ in range(steps):
         a = decay * a + (1 - decay) * np.tanh(gain * (inp + W @ a))
+        if silenced:
+            a[silenced] = 0.0
         hist.append(a.tolist())
         sat.append(float(np.mean(np.abs(a) > 0.95)) if conn.n else 0.0)
     diagnostics = {
@@ -77,5 +83,6 @@ def simulate_fast(conn: Connectome, sensory: dict, steps=12, decay=0.35,
     params = {"steps": steps, "decay": decay, "gain": gain,
               "excitatory_gain": excitatory_gain,
               "inhibitory_gain": inhibitory_gain,
-              "persistent_initial": initial is not None}
+              "persistent_initial": initial is not None,
+              "silenced_ids": [conn.neurons[i].id for i in silenced]}
     return SimResult(hist, a.tolist(), params=params, diagnostics=diagnostics)

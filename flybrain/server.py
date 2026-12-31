@@ -23,6 +23,14 @@ Contract:
   the tick loop never waits on Ollama. Latest result rides subsequent
   ticks. If the LLM provider (Ollama local / Inferway hosted) is unreachable, llm.status="offline" and the UI
   shows "LLM offline -- connectome running directly" (no fake text).
+- Pure-connectome toggle: WS {type: set_pure_connectome, on} disables
+  ALL interface steering terms (odor/vision/looming/taste/learning);
+  payload exposes pure_connectome, steering_mode and command_shares.
+  Neuron tools: WS inspect_neuron/search_neurons/set_silenced/
+  silence_neuron/clear_silenced (silencing zeroes activation every
+  sim step) + GET /neuron/{id}, GET /neurons/search?q=. Real-vs-
+  shuffled bench: WS run_shuffle_bench / GET|POST /shuffle_bench
+  (background, cached; /health carries the summary only).
 - Modes: connectome_rate | connectome_spiking (server-side). Evolved
   MLP / reflex modes are browser-local; set_mode for those is acked
   with mode_owner="browser" so the UI can switch source honestly.
@@ -54,7 +62,10 @@ from .connectome import (channel_coverage, load_connectome,
 from .decoder import (EXCITATORY_GAIN, RATE_INHIBITORY_GAIN,
                       SPIKING_INHIBITORY_GAIN, CommandFilter,
                       calibration_info, decode_calibrated, filter_info,
-                      pathways_payload)
+                      pathways_payload, pure_connectome_info)
+from .neuron_tools import (inspect_neuron, neuron_tools_info,
+                           search_neurons, validate_silenced)
+from .shuffle_bench import run_shuffle_bench, shuffle_bench_summary
 from .brains import resolve_brain
 from .experiment import (VALIDATION_PANEL, gf_neuron_ids, honesty_info,
                          run_giant_fiber_experiment)
@@ -85,6 +96,72 @@ _LAST_LLM_FALLBACK: dict = {"reason": None, "at_unix": None}
 # free CPU took ~81 s with progress shown (2026-12-30).
 _GF_RESULT_CACHE: dict = {}
 _GF_INFLIGHT: dict = {}  # (brain,trials) -> {"done":int,"total":int}
+# Real-vs-shuffled benchmark: deterministic per (brain, seeds),
+# expensive (~tens of seconds on MaleCNS), so it runs in a
+# background thread on demand and is cached; /health only ever
+# reports the cached summary, never computes it inline.
+_SHUFFLE_RESULT_CACHE: dict = {}
+_SHUFFLE_INFLIGHT: dict = {}  # (brain,seeds) -> {"done","total"}
+_SHUFFLE_ERRORS: dict = {}
+
+
+def shuffle_bench_state(brain_source, seeds=20) -> dict:
+    """Cached shuffle-bench summary for health/tick payloads."""
+    key = (brain_source, int(seeds))
+    if key in _SHUFFLE_RESULT_CACHE:
+        return shuffle_bench_summary(_SHUFFLE_RESULT_CACHE[key],
+                                     status="done")
+    if key in _SHUFFLE_INFLIGHT:
+        return {"status": "running",
+                "progress": dict(_SHUFFLE_INFLIGHT[key]),
+                "verdict": None}
+    if key in _SHUFFLE_ERRORS:
+        return {"status": "error",
+                "error": _SHUFFLE_ERRORS[key], "verdict": None}
+    # Fall back to any cached/inflight bench for this brain so
+    # /health reflects a bench run at a different seed count.
+    for (brain, n), result in _SHUFFLE_RESULT_CACHE.items():
+        if brain == brain_source:
+            return shuffle_bench_summary(result, status="done")
+    for (brain, n), prog in _SHUFFLE_INFLIGHT.items():
+        if brain == brain_source:
+            return {"status": "running", "progress": dict(prog),
+                    "verdict": None}
+    return shuffle_bench_summary(None, status="not_run")
+
+
+def trigger_shuffle_bench(conn, brain_source, seeds=20, sync=False):
+    """Start (or join) the cached shuffle bench; returns state.
+
+    Background thread, never the tick loop. ``sync=True`` is for
+    tests/CLI-style callers on small graphs.
+    """
+    seeds = max(2, min(40, int(seeds)))
+    key = (brain_source, seeds)
+    if key in _SHUFFLE_RESULT_CACHE or key in _SHUFFLE_INFLIGHT:
+        return shuffle_bench_state(brain_source, seeds)
+    _SHUFFLE_ERRORS.pop(key, None)
+    _SHUFFLE_INFLIGHT[key] = {"done": 0, "total": seeds}
+
+    def run():
+        try:
+            result = run_shuffle_bench(
+                conn, brain_source=brain_source, seeds=seeds,
+                progress=lambda d, t: _SHUFFLE_INFLIGHT.__setitem__(
+                    key, {"done": d, "total": t}))
+            _SHUFFLE_RESULT_CACHE[key] = result
+        except Exception as exc:  # bench never kills the sim
+            _SHUFFLE_ERRORS[key] = exc.__class__.__name__
+        finally:
+            _SHUFFLE_INFLIGHT.pop(key, None)
+
+    if sync:
+        run()
+    else:
+        import threading
+        threading.Thread(target=run, daemon=True,
+                         name="shuffle-bench").start()
+    return shuffle_bench_state(brain_source, seeds)
 # Persistent-state step budgets per tick. Rate: 4 steps x 18 Hz = 72
 # integration steps/s carried across ticks (was 12 steps from a=0 every
 # tick); steady state is the same fixed point, reached by integration.
@@ -113,6 +190,22 @@ def server_time() -> dict:
             wall, tz=timezone.utc).isoformat(),
         "monotonic_s": time.monotonic(),
     }
+
+
+POOL_ALIASES = {"lplc2":"LPLC2","lc4":"LC4","dnp01":"DNp01","dna":"DNa","orn":"ORN","gustatory":"gustatory","lc10":"LC10"}
+def resolve_neuron_ids(conn, nid):
+    """Exact id, else pool/type alias -> all matching neuron ids."""
+    nid=str(nid)
+    if nid in conn.index: return [nid]
+    q=POOL_ALIASES.get(nid.lower(), nid)
+    try:
+        res=search_neurons(conn,q,limit=500)
+    except Exception:
+        return []
+    ids=[str(r.get("id")) for r in res.get("results",[]) if r.get("id") is not None]
+    # exact type match filter if available
+    exact=[str(r["id"]) for r in res.get("results",[]) if str(r.get("type","")).lower()==q.lower()]
+    return exact or ids[:50]
 
 
 class TickStats:
@@ -271,6 +364,9 @@ def health_payload(conn, client, llm_available, normalize="post",
         "giant_fiber": {"neurons": gf_neuron_ids(conn),
                         "ablation": "set_gf_cut zeroes DNp01 readout; "
                                     "interface term unchanged/labelled"},
+        "pure_connectome": pure_connectome_info(),
+        "neuron_tools": neuron_tools_info(),
+        "shuffle_bench": shuffle_bench_state(brain_source),
         "validation_panel": VALIDATION_PANEL,
         "honesty": honesty_info(brain_source),
         "missions": missions_info(),
@@ -345,6 +441,21 @@ class Session:
         # Odor->food associative learning (modelled Rescorla-Wagner
         # plasticity, flybrain/learning.py -- not connectome).
         self.learning = AssociativeMemory()
+        # Pure-connectome toggle (default OFF): disables ALL
+        # interface steering terms in decode_calibrated. Odor
+        # steering is expected to fail in this mode on MaleCNS;
+        # payload shares show it instead of hiding it.
+        self.pure_connectome = False
+        # Graph-level neuron silencing (activation zeroed every
+        # sim step; stronger than gf_cut readout zeroing).
+        self.silenced_ids: set = set()
+        # Neuron inspect/search results ride tick payloads (the WS
+        # is a stream; there is no separate response channel).
+        self.neuron_inspect: dict | None = None
+        self.neuron_search: dict | None = None
+        self._inspect_id: str | None = None
+        self._inspect_tick = -10**9
+        self._last_final: list | None = None
 
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
@@ -550,6 +661,105 @@ class Session:
         elif t == "reset_learning":
             self.learning.reset()
             self._log_event("learning", "associative memory reset")
+        elif t == "set_pure_connectome":
+            on = msg.get("on", msg.get("value", msg.get(
+                "enabled", msg.get("pure_connectome", True))))
+            self.pure_connectome = bool(on)
+            self._log_event(
+                "set_pure_connectome",
+                "PURE CONNECTOME ON: all interface steering terms "
+                "disabled (odor/vision/looming/taste/learning); "
+                "odor sign is interface-carried on MaleCNS and "
+                "is expected to fail -- shares in payload"
+                if self.pure_connectome else
+                "pure connectome off: labelled interface steering "
+                "terms restored")
+        elif t == "set_silenced":
+            ids = msg.get("ids") or []
+            try:
+                validated = validate_silenced(self.conn, ids)
+            except KeyError as exc:
+                # Atomic reject: a typo must not silently silence
+                # a subset and report success.
+                self._log_event(
+                    "set_silenced",
+                    f"silence list rejected ({exc}); previous "
+                    f"silenced set kept: {sorted(self.silenced_ids)}")
+            else:
+                self.silenced_ids = set(validated)
+                self._log_event(
+                    "set_silenced",
+                    f"silenced neurons (activation zeroed every "
+                    f"step): {validated or 'none'}")
+        elif t == "silence_neuron":
+            _ids = resolve_neuron_ids(self.conn, msg.get("id", ""))
+            nid = _ids[0] if _ids else str(msg.get("id", ""))
+            try:
+                validate_silenced(self.conn, _ids or [nid])
+            except KeyError:
+                self._log_event(
+                    "silence_neuron",
+                    f"unknown neuron {nid!r}; nothing silenced")
+            else:
+                if bool(msg.get("silenced", True)):
+                    self.silenced_ids.update(_ids or [nid])
+                else:
+                    self.silenced_ids.difference_update(_ids or [nid])
+                neuron = self.conn.neurons[self.conn.index[nid]]
+                self._log_event(
+                    "silence_neuron",
+                    f"{neuron.name or nid} ({nid}) "
+                    f"{'SILENCED' if nid in self.silenced_ids else 'restored'}"
+                    f"; silenced set: {sorted(self.silenced_ids)}")
+        elif t == "clear_silenced":
+            self.silenced_ids = set()
+            self._log_event("clear_silenced",
+                            "all silenced neurons restored")
+        elif t == "inspect_neuron":
+            _ids = resolve_neuron_ids(self.conn, msg.get("id", ""))
+            nid = _ids[0] if _ids else str(msg.get("id", ""))
+            try:
+                self.neuron_inspect = inspect_neuron(
+                    self.conn, nid, activity=self._last_final,
+                    silenced_ids=self.silenced_ids,
+                    top_k=msg.get("top_k", 12))
+                self._inspect_id = nid
+                self._inspect_tick = w.tick
+                self._log_event(
+                    "inspect_neuron",
+                    f"inspect {self.neuron_inspect['name'] or nid} "
+                    f"({nid}): in={self.neuron_inspect['in_degree']} "
+                    f"out={self.neuron_inspect['out_degree']} "
+                    f"activity={self.neuron_inspect['activity']}")
+            except KeyError:
+                self.neuron_inspect = {"error": "unknown_neuron",
+                                       "id": nid}
+                self._inspect_id = None
+                self._log_event("inspect_neuron",
+                                f"unknown neuron {nid!r}")
+        elif t == "search_neurons":
+            self.neuron_search = search_neurons(
+                self.conn, msg.get("query", ""),
+                activity=self._last_final,
+                silenced_ids=self.silenced_ids,
+                limit=msg.get("limit", 25))
+            self._log_event(
+                "search_neurons",
+                f"search {msg.get('query')!r}: "
+                f"{self.neuron_search['total']} match(es)")
+        elif t == "run_shuffle_bench":
+            try:
+                seeds = int(msg.get("seeds", 20))
+            except (TypeError, ValueError):
+                seeds = 20
+            state = trigger_shuffle_bench(
+                self.conn, self.brain_source, seeds=seeds)
+            self._log_event(
+                "shuffle_bench",
+                f"real-vs-shuffled bench ({seeds} seeds, pure "
+                f"decode): {state['status']}"
+                + (f" -- {state['verdict']}"
+                   if state.get("verdict") else ""))
         elif t == "explain":
             # Explain NEVER injects: it explains the actual snapshot.
             self.trigger_llm("Explain the fly's current state.",
@@ -774,6 +984,7 @@ class Session:
         # At 1.0 looming inhibits the escape pool and spiking DNp01
         # never spikes; at 0.6 cruise bias ~0 and escape responds.
         warmup_steps = 0
+        silenced = sorted(self.silenced_ids)
         if self.mode == "connectome_spiking":
             state_carried = self._spike_state is not None
             if not state_carried:
@@ -781,14 +992,14 @@ class Session:
                     self.conn, inj, steps=SPIKING_WARMUP_STEPS,
                     excitatory_gain=EXCITATORY_GAIN,
                     inhibitory_gain=SPIKING_INHIBITORY_GAIN,
-                    state=None)
+                    state=None, silenced_ids=silenced)
                 self._spike_state = warm.state
                 warmup_steps = SPIKING_WARMUP_STEPS
             sim = simulate_spiking(
                 self.conn, inj, steps=SPIKING_STEPS_PER_TICK,
                 excitatory_gain=EXCITATORY_GAIN,
                 inhibitory_gain=SPIKING_INHIBITORY_GAIN,
-                state=self._spike_state)
+                state=self._spike_state, silenced_ids=silenced)
             self._spike_state = sim.state
             steps_per_tick = SPIKING_STEPS_PER_TICK
         else:
@@ -799,13 +1010,13 @@ class Session:
                     _warm = _sf(self.conn, inj, steps=RATE_WARMUP_STEPS,
                                 excitatory_gain=EXCITATORY_GAIN,
                                 inhibitory_gain=RATE_INHIBITORY_GAIN,
-                                initial=None)
+                                initial=None, silenced_ids=silenced)
                 except RuntimeError:
                     _warm = simulate(
                         self.conn, inj, steps=RATE_WARMUP_STEPS,
                         excitatory_gain=EXCITATORY_GAIN,
                         inhibitory_gain=RATE_INHIBITORY_GAIN,
-                        initial=None)
+                        initial=None, silenced_ids=silenced)
                 self._activation = list(_warm.final)
                 warmup_steps = RATE_WARMUP_STEPS
             try:
@@ -814,13 +1025,13 @@ class Session:
                     self.conn, inj, steps=RATE_STEPS_PER_TICK,
                     excitatory_gain=EXCITATORY_GAIN,
                     inhibitory_gain=RATE_INHIBITORY_GAIN,
-                    initial=self._activation)
+                    initial=self._activation, silenced_ids=silenced)
             except RuntimeError:
                 sim = simulate(
                     self.conn, inj, steps=RATE_STEPS_PER_TICK,
                     excitatory_gain=EXCITATORY_GAIN,
                     inhibitory_gain=RATE_INHIBITORY_GAIN,
-                    initial=self._activation)
+                    initial=self._activation, silenced_ids=silenced)
             self._activation = list(sim.final)
             steps_per_tick = RATE_STEPS_PER_TICK
         # Population-mean readout steers (Phase 2); max-per-action is
@@ -845,7 +1056,9 @@ class Session:
         commands_raw = decode_calibrated(
             motor_population, channels,
             brain_source=self.brain_source, mode=self.mode,
-            population_by_side=motor_by_side)
+            population_by_side=motor_by_side,
+            pure_connectome=self.pure_connectome)
+        self._last_final = list(sim.final)
         # Interface low-pass + output deadband (not biology); raw
         # (pre-filter, post-calibration) commands ride the payload.
         commands = self._command_filter.update(commands_raw, dt)
@@ -887,7 +1100,9 @@ class Session:
             brain_source=self.brain_source, sensory=sensory,
             channels=channels, conn=self.conn, final=sim.final,
             components=commands_raw["components"], commands=commands,
-            commands_raw=commands_raw, gf_cut=self.gf_cut)
+            commands_raw=commands_raw, gf_cut=self.gf_cut,
+            pure_connectome=self.pure_connectome,
+            silenced_ids=silenced)
         if not self.paused:
             self.trial.update(w, sensory, commands, state,
                               causality, dt)
@@ -910,6 +1125,32 @@ class Session:
             self._pathways_cache = (w.tick, pathways)
         else:
             pathways = cached[1]
+        # Neuron inspect refresh at pathways cadence (6 ticks):
+        # activity/contributions track the live vector without an
+        # O(out-degree log) sort every tick for hub neurons.
+        if self._inspect_id is not None and \
+                w.tick - self._inspect_tick >= 6:
+            try:
+                self.neuron_inspect = inspect_neuron(
+                    self.conn, self._inspect_id,
+                    activity=self._last_final,
+                    silenced_ids=self.silenced_ids)
+                self._inspect_tick = w.tick
+            except KeyError:
+                self._inspect_id = None
+        if isinstance(self.neuron_inspect, dict) and \
+                "error" not in self.neuron_inspect and \
+                self._inspect_id in self.conn.index:
+            # Activity/silenced refresh every tick (cheap, exact);
+            # edge contributions refresh at the 6-tick cadence
+            # above and keep their own tick label.
+            self.neuron_inspect = {
+                **self.neuron_inspect,
+                "activity": round(float(self._last_final[
+                    self.conn.index[self._inspect_id]]), 6),
+                "activity_tick": w.tick,
+                "contributions_tick": self._inspect_tick,
+                "silenced": self._inspect_id in self.silenced_ids}
         # Exact snapshot Explain cites (Phase 3 grounding): the same
         # 8 panel sensors + commands + components the UI shows.
         self._last_snapshot = {
@@ -919,6 +1160,10 @@ class Session:
             "commands": {k: round(commands[k], 4) for k in
                          ("turn", "thrust_signed", "escape", "climb")},
             "components": commands_raw["components"],
+            "pure_connectome": self.pure_connectome,
+            "steering_mode": commands_raw["steering_mode"],
+            "command_shares": commands_raw["shares"],
+            "silenced_ids": silenced,
             "counts": w.object_counts(),
         }
         self.llm = {**self.llm,
@@ -944,8 +1189,17 @@ class Session:
             "motor_population_by_side": {
                 k: round(v, 4) for k, v in motor_by_side.items()},
             "command_components": {**commands_raw["components"],
-                                   "gf_cut": self.gf_cut},
+                                   "gf_cut": self.gf_cut,
+                                   "silenced_ids": silenced},
             "gf_cut": self.gf_cut,
+            "pure_connectome": self.pure_connectome,
+            "steering_mode": commands_raw["steering_mode"],
+            "command_shares": commands_raw["shares"],
+            "silenced_ids": silenced,
+            "neuron_inspect": self.neuron_inspect,
+            "neuron_search": self.neuron_search,
+            "shuffle_bench": shuffle_bench_state(
+                self.brain_source),
             "mission": self.mission.payload(),
             "causality": causality,
             "trial": self.trial.payload(),
@@ -1036,7 +1290,11 @@ def create_app(connections=None, neurons=None, source_label=None,
     # connecting inside that window inherits the previous world;
     # concurrent sessions are unaffected (last disconnect wins).
     resume_state: dict = {"world": None, "mode": None, "seq": 0,
-                          "gf_cut": False, "at": 0.0, "mission": None}
+                          "gf_cut": False, "at": 0.0, "mission": None,
+                          "pure_connectome": False,
+                          "silenced_ids": set()}
+    # Last WS session, for GET /neuron activity (read-only).
+    app_state: dict = {"session": None}
     def _precompute_gf():
         key = (spec["brain_source"], 6)
         if key in _GF_RESULT_CACHE or key in _GF_INFLIGHT:
@@ -1068,6 +1326,48 @@ def create_app(connections=None, neurons=None, source_label=None,
                               llm_provider=configured_provider,
                               brain_spec=spec)
 
+    @app.get("/neuron/{neuron_id}")
+    async def neuron(neuron_id: str, top_k: int = 12):
+        from fastapi.responses import JSONResponse
+        session = app_state.get("session")
+        activity = session._last_final if session else None
+        silenced = session.silenced_ids if session else ()
+        try:
+            return inspect_neuron(conn, neuron_id,
+                                  activity=activity,
+                                  silenced_ids=silenced,
+                                  top_k=top_k)
+        except KeyError:
+            return JSONResponse(
+                {"error": "unknown_neuron", "id": neuron_id},
+                status_code=404)
+
+    @app.get("/neurons/search")
+    async def neurons_search(q: str = "", limit: int = 25):
+        session = app_state.get("session")
+        return search_neurons(
+            conn, q,
+            activity=session._last_final if session else None,
+            silenced_ids=session.silenced_ids if session else (),
+            limit=limit)
+
+    @app.get("/shuffle_bench")
+    async def shuffle_bench_get(seeds: int = 20):
+        # Cached full result when done; otherwise starts the
+        # background bench and returns its status (never blocks
+        # on a tens-of-seconds computation).
+        seeds = max(2, min(40, int(seeds)))
+        cached = _SHUFFLE_RESULT_CACHE.get(
+            (spec["brain_source"], seeds))
+        if cached is not None:
+            return {"status": "done", "result": cached}
+        return trigger_shuffle_bench(conn, spec["brain_source"],
+                                     seeds=seeds)
+
+    @app.post("/shuffle_bench")
+    async def shuffle_bench_post(seeds: int = 20):
+        return await shuffle_bench_get(seeds=seeds)
+
     @app.websocket("/ws")
     async def ws(websocket: WebSocket):
         await websocket.accept()
@@ -1078,6 +1378,10 @@ def create_app(connections=None, neurons=None, source_label=None,
             session.mode = resume_state["mode"] or session.mode
             session.seq = resume_state["seq"]
             session.gf_cut = resume_state["gf_cut"]
+            session.pure_connectome = resume_state.get(
+                "pure_connectome", False)
+            session.silenced_ids = set(resume_state.get(
+                "silenced_ids") or ())
             if resume_state.get("mission") is not None:
                 session.mission = resume_state["mission"]
             resume_state["world"] = None
@@ -1094,6 +1398,7 @@ def create_app(connections=None, neurons=None, source_label=None,
             except Exception:
                 pass
 
+        app_state["session"] = session
         recv_task = asyncio.create_task(receiver())
         try:
             dt = 1.0 / TICK_HZ
@@ -1110,6 +1415,8 @@ def create_app(connections=None, neurons=None, source_label=None,
             resume_state.update(world=session.world, mode=session.mode,
                                 seq=session.seq, gf_cut=session.gf_cut,
                                 mission=session.mission,
+                                pure_connectome=session.pure_connectome,
+                                silenced_ids=set(session.silenced_ids),
                                 at=time.monotonic())
             recv_task.cancel()
             if session._llm_task:
