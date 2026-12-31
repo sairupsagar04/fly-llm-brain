@@ -6,9 +6,11 @@ decoder components and filtered commands. Pool means are computed
 from neurons actually present in the loaded extract; a missing pool
 is reported with count 0 / mean None instead of an invented value.
 
-Taste is deliberately explicit: the shipped extracts have no
-labelled gustatory/proboscis motor pool, so sweet/bitter/feeding
-reach commands through the labelled interface terms only.
+Taste is deliberately explicit: MaleCNS carries 211 gustatory-class
+neurons, driven as one taste-intensity pool (max of sweet/bitter);
+annotations have no sweet/bitter valence and there is no proboscis
+motor pool, so valence reaches commands through labelled interface
+terms only. FlyWire extract has no gustatory pool (count 0).
 
 Viewer trials only place one stimulus and measure what the existing
 sense -> connectome -> decoder -> body pipeline does. They do not
@@ -59,9 +61,11 @@ def _pool_indices(conn):
         "orn_left": [], "orn_right": [], "lplc2": [], "lc4_left": [],
         "lc4_right": [], "dnp01": [], "dna_left": [], "dna_right": [],
         "flight_dn": [], "turn_left_pool": [], "turn_right_pool": [],
-        "escape_pool": [],
+        "escape_pool": [], "gustatory": [],
     }
     for i, n in enumerate(conn.neurons):
+        if n.modality == "gustatory":
+            pools["gustatory"].append(i)
         if n.modality == "odor_left":
             pools["orn_left"].append(i)
         elif n.modality == "odor_right":
@@ -145,10 +149,17 @@ def causality_payload(*, tick, state, mode, brain_source, sensory,
         },
         "pools": pools,
         "taste_pool": {
-            "mean": None,
-            "count": 0,
-            "label": "no labelled gustatory/proboscis pool in extract",
-            "route": "modelled taste -> labelled interface terms only",
+            "mean": pools["gustatory"]["mean"],
+            "count": pools["gustatory"]["count"],
+            "label": ("gustatory pool (taste intensity; no "
+                      "sweet/bitter valence in annotations)"
+                      if pools["gustatory"]["count"] else
+                      "no labelled gustatory pool in extract"),
+            "route": ("taste intensity -> gustatory pool -> graph; "
+                      "sweet/bitter valence -> labelled interface "
+                      "terms (no proboscis motor pool)"
+                      if pools["gustatory"]["count"] else
+                      "modelled taste -> labelled interface terms only"),
         },
         "components": {
             "turn": {**{k: _round(v) for k, v in turn.items()
@@ -195,8 +206,10 @@ def causality_info() -> dict:
                  "connectome/interface components -> filtered commands",
         "pools": ["ORN left/right (odor-labelled sensory)",
                   "LPLC2", "LC4 left/right", "DNp01",
-                  "DNa01/DNa02 left/right", "flight DN pool"],
-        "taste": "no labelled gustatory/proboscis pool; interface only",
+                  "DNa01/DNa02 left/right", "flight DN pool", "gustatory (taste intensity)"],
+        "taste": "MaleCNS gustatory pool = taste intensity only "
+                 "(211 neurons, no sweet/bitter valence in "
+                 "annotations); valence interface only",
         "trials": {
             "kinds": list(TRIAL_KINDS),
             "placement": "viewer-placed anywhere or server-randomised",

@@ -100,7 +100,7 @@ EXCITATORY_GAIN = 1.0
 # so these are large by construction; they are actuator scaling
 # chosen so cruise thrust ~0.16, odor thrust ~0.4, looming thrust
 # ~0.8, looming connectome escape ~0.24 before the interface term.
-POPULATION_GAINS = {"turn": 4.0, "thrust": 14.0, "escape": 5.0,
+POPULATION_GAINS = {"turn": 4.0, "thrust": 14.0, "escape": 7.0,
                     "walk": 6.0, "proboscis_extend": 6.0}
 # Bilateral-difference interface coefficients. Odor: approach --
 # turn toward the stronger antenna, saturating in the antenna
@@ -131,8 +131,9 @@ BILATERAL_COEFFICIENTS = {
     "vision_center_turn": 0.9, "vision_center_floor": 0.45,
     "looming_escape": 0.55,
     # Gustatory valence (fix B, interface/modelled -- the extract
-    # has no gustatory or proboscis neurons, so none of this is
-    # connectome output): bitter turns the fly away from the bitter
+    # gustatory pool carries taste intensity only -- no sweet/
+    # bitter valence in annotations, no proboscis motor pool, so
+    # none of this valence is connectome output): bitter turns the fly away from the bitter
     # source's side (dead-ahead tie-breaks right, labelled like the
     # vision-centre tie-break), suppresses thrust and proboscis;
     # feeding (sugar within range, world._taste) extends proboscis.
@@ -166,7 +167,14 @@ MALECNS_ESCAPE_CALIBRATION = {
     "kind": "measured_cruise_baseline_subtraction_interface_"
             "calibration_not_biology",
     "baseline_population_mean": {"rate": 0.1583, "spiking": 0.1492},
-    "gain": 1.1,
+    # Gain raised 1.1 -> 1.5 on 2026-12-31 (connectome-share pass):
+    # looming connectome escape 0.399 -> 0.545 vs unchanged +0.55
+    # interface term (share 42% -> 50% pre-clamp); vision-only
+    # connectome escape 0.086 -> 0.117 (still below the 0.18/0.3
+    # escape thresholds); GF-cut connectome escape -0.237, so the
+    # cut condition still escapes on the interface term alone,
+    # later -- the non-GF pathway analogue, labelled as interface.
+    "gain": 1.5,
     "formula": "escape_connectome = gain * (escape_jump population "
                "mean - cruise_baseline[mode])",
     "protocol": "MaleCNS extract, cruise {vision_center: 0.255}, "
@@ -176,6 +184,49 @@ MALECNS_ESCAPE_CALIBRATION = {
                 "0.556667 spiking, vision-only 0.236197/0.264167. "
                 "Measured 2026-12-30; re-derive via "
                 "tools/measure_escape_baseline.py.",
+}
+# MaleCNS evoked composite turn readout (2026-12-31, connectome-
+# share pass). The old readout (gain 4 x DNa right-left population
+# difference) read turn_connectome -0.022/-0.020 for odor L/R and
+# +0.001/-0.030 for vision L/R on MaleCNS: tiny, tonically
+# left-biased, and the wrong sign for odor-right. Measurement
+# (persistent ticks 20-119/120, cruise {vision_center: 0.255},
+# inhibitory_gain 0.6) showed the graph DOES lateralise vision in
+# three motor pools once the tonic cruise baseline is subtracted:
+# DNa difference, DNb walk side difference, and DNp01 escape side
+# difference (turn away from the more active giant fiber). The
+# composite below is those measured evoked deltas with interface
+# gains -- readout selection + scaling, NOT biology and NOT a
+# claim that these pools are "the turn circuit". Odor still does
+# not lateralise correctly in any measured pool (odor-right delta
+# stays left-signed), so odor sign remains the labelled interface
+# term; the composite only raises the connectome share where the
+# graph genuinely carries signal (vision ~0-7% -> ~37-41%).
+MALECNS_TURN_CALIBRATION = {
+    "kind": "measured_evoked_composite_readout_interface_"
+            "calibration_not_biology",
+    "baseline_side_differences": {
+        # (right - left) population-mean differences in cruise.
+        "rate": {"dna": -0.00362, "walk": 0.00724,
+                 "escape_side": -0.02490},
+        "spiking": {"dna": 0.0, "walk": 0.0,
+                    "escape_side": -0.06167},
+    },
+    "gains": {"dna": 15.0, "walk": 4.0, "escape_side": -0.5},
+    "formula": "turn_connectome = 15*(dna_diff - dna_baseline) "
+               "+ 4*(walk_diff - walk_baseline) "
+               "- 0.5*(escape_side_diff - escape_baseline)",
+    "protocol": "MaleCNS extract, cruise {vision_center: 0.255}, "
+                "persistent ticks 20-119/120 averaged, "
+                "inhibitory_gain 0.6, measured 2026-12-31. "
+                "Rate evoked deltas: vision-left dna +0.0039 / "
+                "walk +0.0096 / escape_side -0.163; vision-right "
+                "-0.0039 / -0.0044 / +0.158; odor-left -0.0019 / "
+                "+0.0007 / -0.0003; odor-right -0.0015 / +0.0005 / "
+                "+0.0006 (odor-right stays left-signed in the "
+                "graph -- disclosed, interface term carries odor "
+                "sign). Requires population_by_side; without it "
+                "the legacy DNa readout is used and labelled.",
 }
 
 
@@ -195,6 +246,14 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
                 "gain": POPULATION_GAINS["escape"],
                 "formula": "escape_connectome = gain * escape_jump "
                            "population mean",
+            }),
+        "turn_calibration": (
+            dict(MALECNS_TURN_CALIBRATION)
+            if brain_source == "malecns" else {
+                "kind": "population_gain_no_baseline",
+                "gain": POPULATION_GAINS["turn"],
+                "formula": "turn_connectome = gain * (turn_right - "
+                           "turn_left population means)",
             }),
         "kind": CALIBRATION_KIND,
         "readout": "population_mean_per_action (max-per-action kept "
@@ -222,7 +281,10 @@ def calibration_info(brain_source="flywire", calibration_basis=None) -> dict:
                 "avoid, looming escape floor) and the gustatory "
                 "valence terms (bitter turn/thrust/proboscis "
                 "suppression, feeding proboscis extension -- the "
-                "extract has no gustatory/proboscis neurons) are "
+                "MaleCNS extract's 211 gustatory neurons carry "
+                "taste intensity only; annotations have no "
+                "sweet/bitter valence, and there is no proboscis "
+                "motor pool) are "
                 "hand-set "
                 "interface calibration, NOT connectome output and "
                 "NOT biology. Every tick payload splits turn/escape "
@@ -261,7 +323,8 @@ def decode_motor(motor: dict) -> dict:
 
 def decode_calibrated(population: dict, channels: dict,
                       brain_source: str = "flywire",
-                      mode: str = "rate") -> dict:
+                      mode: str = "rate",
+                      population_by_side: dict | None = None) -> dict:
     """Population-mean readout + labelled interface terms -> commands.
 
     ``population`` is ``motor_population_readout`` (mean per action);
@@ -280,6 +343,27 @@ def decode_calibrated(population: dict, channels: dict,
 
     # Connectome components: opponent differences of population means.
     turn_conn = gains["turn"] * (g("turn_right") - g("turn_left"))
+    turn_readout = "legacy_dna_population_gain"
+    turn_evoked = None
+    if brain_source == "malecns" and population_by_side:
+        # Evoked composite readout (see MALECNS_TURN_CALIBRATION):
+        # measured cruise baselines subtracted from three motor
+        # pools' side differences. All inputs are graph population
+        # means; gains/baselines are interface calibration.
+        _mk = "spiking" if "spiking" in str(mode) else "rate"
+        _base = MALECNS_TURN_CALIBRATION[
+            "baseline_side_differences"][_mk]
+        _gains = MALECNS_TURN_CALIBRATION["gains"]
+        _bs = lambda k: float(population_by_side.get(k, 0.0) or 0.0)
+        _diffs = {
+            "dna": g("turn_right") - g("turn_left"),
+            "walk": _bs("walk:right") - _bs("walk:left"),
+            "escape_side": _bs("escape_jump:right")
+                           - _bs("escape_jump:left"),
+        }
+        turn_evoked = {k: _diffs[k] - _base[k] for k in _diffs}
+        turn_conn = sum(_gains[k] * turn_evoked[k] for k in _diffs)
+        turn_readout = "malecns_evoked_composite_dna_walk_escape_side"
     thrust_conn = gains["thrust"] * (g("flight") - g("stop"))
     # MaleCNS: subtract the measured per-mode cruise baseline of the
     # tonically-driven DNp01 pool before scaling (see
@@ -306,6 +390,13 @@ def decode_calibrated(population: dict, channels: dict,
     odor_gate = _clamp((odor_mean - bil["odor_gate_floor"])
                        / bil["odor_gate_span"], 0.0, 1.0)
     turn_odor = (bil["odor_turn"] * odor_gate * math.tanh(
+        odor_diff / bil["odor_diff_scale"]))
+    # Learned odor->food association bias (flybrain/learning.py):
+    # bounded Rescorla-Wagner weight supplied as a channel, applied
+    # like the odor term. Modelled plasticity, NOT connectome.
+    learned_bias = _clamp(
+        float(channels.get("learned_odor_bias", 0.0) or 0.0), 0.0, 0.18)
+    turn_learned = (learned_bias * odor_gate * math.tanh(
         odor_diff / bil["odor_diff_scale"]))
     vision_diff = ch("vision_left") - ch("vision_right")  # avoid: L-R
     turn_vision = bil["vision_turn"] * math.tanh(
@@ -337,8 +428,8 @@ def decode_calibrated(population: dict, channels: dict,
         + proboscis_sweet + proboscis_bitter
     proboscis = _clamp(proboscis_pre, 0.0, 1.0)
 
-    turn_pre = turn_conn + turn_odor + turn_vision + turn_center \
-        + turn_bitter
+    turn_pre = turn_conn + turn_odor + turn_learned + turn_vision \
+        + turn_center + turn_bitter
     escape_pre = escape_conn + escape_looming
     turn = _clamp(turn_pre)
     thrust_pre = thrust_conn + thrust_bitter
@@ -368,11 +459,17 @@ def decode_calibrated(population: dict, channels: dict,
             "kind": INTERFACE_KIND,
             "turn": {
                 "connectome": turn_conn,
+                "readout": turn_readout,
+                "evoked_deltas": turn_evoked,
                 "interface_odor": turn_odor,
+                "interface_learned": turn_learned,
+                "learned_kind": "modelled_rescorla_wagner_"
+                                "plasticity_not_biology",
                 "interface_vision": turn_vision,
                 "interface_vision_center": turn_center,
                 "interface_bitter": turn_bitter,
-                "interface_total": turn_odor + turn_vision + turn_center
+                "interface_total": turn_odor + turn_learned
+                                   + turn_vision + turn_center
                                    + turn_bitter,
                 "pre_clamp_total": turn_pre,
                 "total_raw": turn,

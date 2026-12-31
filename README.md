@@ -45,9 +45,10 @@ implemented honestly at this sim's scale:
   looming term unchanged, so the delta is connectome contribution
   only), latency distribution (median/mean/sd/min/max, escape
   probability), per-trial CSV export. Measured on MaleCNS
-  (6 trials/cell): median latency intact→cut 1→3, 2→4, 3→8, 4→15,
-  8→30 ticks by ramp; interface delta exactly 0.000; connectome
-  peak escape delta ≈ -0.570. Latency is 18 Hz sim ticks
+  (6 trials/cell, re-measured 2026-12-31 after escape-gain
+  rebalance): median latency intact→cut 1→5, 2→6, 2.5→10, 4→17,
+  6→no escape within window ticks by ramp; interface delta exactly
+  0.000; connectome peak escape delta ≈ -0.777. Latency is 18 Hz sim ticks
   (sim ms = ticks × 55.6), **not** biological ms. A live
   "Cut giant fiber" toggle zeroes DNp01 in the running sim.
 - **Validation panel**: sim values beside published measured values
@@ -61,9 +62,45 @@ implemented honestly at this sim's scale:
   terms, decoder calibration, predicted transmitters, modelled
   activity/taste/proboscis, world/body physics. The connectome does
   not steer alone.
-- Sugar/bitter: bitter control, FEEDING state and proboscis
-  extension (visual now driven by `proboscis_extend` command) are
-  modelled interface terms — the extract has no gustatory neurons.
+- Sugar/bitter: taste intensity drives the real 211-neuron MaleCNS
+  gustatory pool (2026-12-31; pool mean cruise 0.237 -> taste=1
+  0.973). MaleCNS annotations carry no sweet/bitter valence for
+  these types and there is no proboscis motor pool, so valence,
+  FEEDING state and proboscis extension remain modelled interface
+  terms, labelled as such.
+
+## Improvements pass (2026-12-31): connectome share, taste, learning
+
+Measured before/after (rate, steady state, MaleCNS unless stated):
+
+- **Vision turn connectome share 0.3%/7.3% -> 32%/28%** (left/right):
+  evoked composite readout -- DNa + DNb walk + DNp01 side
+  differences with measured cruise baselines subtracted
+  (`decoder.MALECNS_TURN_CALIBRATION`). Readout selection + interface
+  gains, not biology. Reducing the vision/odor interface
+  coefficients instead broke forage/choice missions (measured), so
+  coefficients are unchanged.
+- **Looming escape connectome share 42% -> 50%** (MaleCNS gain
+  1.1 -> 1.5; connectome 0.399 -> 0.545 vs unchanged +0.55
+  interface) and **30% -> 38%** on FlyWire (escape gain 5 -> 7).
+  Cruise escape stays 0.000; vision-only connectome escape 0.117
+  stays below escape thresholds.
+- **Odor turn share stays ~5% and sign stays interface**: the graph
+  does not lateralise odor correctly in any measured pool
+  (odor-right connectome component remains left-signed). Disclosed
+  in the trace, not hidden.
+- **Taste pool wired** (above): gustatory neurons were already in
+  the extract as undriven interneuron seeds; now labelled
+  sensory/gustatory and driven by taste intensity
+  max(sweet, bitter). Near-food thrust rises through the graph
+  (0.211 -> 0.261 at taste=1); modelled body slow-down near sugar
+  keeps landing physically possible.
+- **Odor->food learning** (`flybrain/learning.py`, panel plot):
+  Rescorla-Wagner associative weight (alpha 0.25), odor A rewarded /
+  B unrewarded / extinction protocol, bounded labelled interface
+  bias (max 0.18) on odor approach. Modelled plasticity -- no
+  mushroom-body circuit is labelled in the extract and sim dynamics
+  have no plasticity. Not biology, not connectome output.
 
 
 ## Causality trace + viewer trials (core demo, 2026-12-30)
@@ -74,10 +111,10 @@ CausalityHud top-left):
 
 - **Live trace, every tick**: sensor channels -> named pool
   population means with neuron counts (ORN L/R, LPLC2, LC4 L/R,
-  DNp01, DNa L/R, flight DN) -> decoder connectome vs interface
-  split with shares -> filtered motor command. All payload values
-  from the same tick; taste explicitly has no pool in the extract
-  (interface only). Where the interface share is high, it -- not
+  DNp01, DNa L/R, flight DN, gustatory) -> decoder connectome vs
+  interface split with shares -> filtered motor command. All
+  payload values from the same tick; taste pool carries intensity
+  only, valence is interface (above). Where the interface share is high, it -- not
   the graph -- dominates that command, and the UI says so.
 - **Viewer trials**: place food/bitter/threat/obstacle anywhere
   (threat position honoured exactly, no pull-in clamp) or hit
@@ -214,8 +251,8 @@ interface components exactly as every tick payload reports them
 | odor right strong | **+0.533** (+0.033 + 0.500) | 0.434 | 0.000 |
 | vision left strong | **+0.411** (+0.031 + 0.380) | 0.278 | 0.000 |
 | vision right strong | **-0.432** (-0.052 - 0.380) | 0.257 | 0.000 |
-| looming world channels | -0.201 (-0.201 + 0.000) | 0.800 | **0.789** (+0.239 + 0.550) |
-| looming pure (+tonic) | -0.193 (-0.193 + 0.000) | 0.617 | **0.792** (+0.242 + 0.550) |
+| looming world channels | -0.201 (-0.201 + 0.000) | 0.800 | **0.884** (+0.334 + 0.550) |
+| looming pure (+tonic) | -0.193 (-0.193 + 0.000) | 0.617 | **0.888** (+0.338 + 0.550) |
 
 **Spiking mode, same protocol** (30 ticks x 20 LIF steps,
 inhibitory_gain 0.6, filtered; measured 2026-12-29, pinned by
@@ -231,7 +268,7 @@ turn/escape share and DNp01 spiking.
 **Calibration table** (all interface, none biology; source of
 truth `flybrain/decoder.py:calibration_info()`, also in /health
 `decoder_calibration`): population gains turn x4 / thrust x14 /
-escape x5 / walk x6 / proboscis x6; E/I inhibitory_gain 0.6 both
+escape x7 / walk x6 / proboscis x6; E/I inhibitory_gain 0.6 both
 modes (1.0: looming inhibits escape; 0.4: cruise false
 positives); bilateral coefficients odor_turn 0.5 (diff scale
 0.02, gate floor 0.15 span 0.25), vision_turn 0.38 (scale 0.25),
@@ -278,9 +315,9 @@ side-blind). What the connectome itself now contributes, after
 population-mean readout and E/I rebalancing (inhibitory_gain 0.6:
 cruise bias ~0, looming escape mean +0.048/max +0.090 vs -0.072 at
 1.0, no saturation change; 0.4 was rejected for cruise/vision
-escape false positives), is thrust, the looming turn, ~0.24 of
+escape false positives), is thrust, the looming turn, ~0.33 of
 escape, and DNp01 spiking under looming. Population gains
-(turn x4, thrust x14, escape x5), the E/I rebalance and the
+(turn x4, thrust x14, escape x7), the E/I rebalance and the
 bilateral coefficients are interface calibration of an abstract
 rate/LIF model -- not biology, not fitted parameters, and never to
 be described as the connectome steering on its own. The

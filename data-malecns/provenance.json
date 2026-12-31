@@ -55,7 +55,7 @@
    "sensory:odor_left": 209,
    "sensory:odor_right": 212,
    "motor:flight": 199,
-   "interneuron:gustatory_seed": 211
+   "sensory:gustatory": 211
   },
   "interneurons_kept": 6848,
   "pruned_isolated": 2,
@@ -64,15 +64,16 @@
   "weight_rows_total": 25563197,
   "role_counts": {
    "motor": 207,
-   "interneuron": 7059,
-   "sensory": 732
+   "interneuron": 6848,
+   "sensory": 943
   },
   "sensory_channels": {
    "odor_right": 212,
    "looming": 185,
    "vision_left": 71,
    "vision_right": 55,
-   "odor_left": 209
+   "odor_left": 209,
+   "gustatory": 211
   },
   "motor_actions": {
    "escape_jump": 2,
@@ -89,7 +90,8 @@
    "octopamine": 25,
    "serotonin": 5,
    "dopamine": 14
-  }
+  },
+  "gustatory_note": "211 gustatory-class neurons driven as one taste-intensity pool (2026-12-31). MaleCNS annotations have no sweet/bitter valence for these types (receptorType only putative ppk23/ppk25/IR52b on a subset); sweet-vs-bitter valence is NOT in the data and remains a labelled interface term. Pool mean cruise rate 0.237, taste=1 rate 0.973 (measured)."
  },
  "heuristic_warning": "Sensory/motor labels are a simulator-interface mapping from cell type/side, not measured function. Neurotransmitters are consensus predictions. Rate/spiking dynamics are abstractions; readouts are not biological measurements."
 }

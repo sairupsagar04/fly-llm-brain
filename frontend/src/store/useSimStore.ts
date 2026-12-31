@@ -18,6 +18,8 @@ export type { MissionId, MissionState }
 import {
   IDLE_TRIAL, type CausalityTrace, type TrialKind, type TrialState,
 } from '../sim/causality'
+import { IDLE_LEARNING, type LearningState } from '../sim/learning'
+export type { LearningState }
 export type { CausalityTrace, TrialKind, TrialState }
 export type { GfExperimentState, HonestyInfo, ValidationRow }
 
@@ -91,6 +93,7 @@ export interface TickPayload {
   causality?: CausalityTrace
   trial?: TrialState
   experiment?: GfExperimentState
+  learning?: LearningState
   proboscisExtend?: number
   pathways?: Pathways
   mode?: ControlMode
@@ -452,6 +455,9 @@ interface SimStore {
   mission: MissionState
   causality: CausalityTrace | null
   trial: TrialState
+  learning: LearningState
+  runLearning: () => void
+  resetLearning: () => void
   /** Armed viewer trial: next scene click places this stimulus
    *  and the backend measures the outcome. Null = plain placement. */
   trialArm: TrialKind | null
@@ -524,6 +530,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   mission: IDLE_MISSION,
   causality: null,
   trial: IDLE_TRIAL,
+  learning: IDLE_LEARNING,
   trialArm: null,
   showDevMeter: devMeterFromUrl(),
   backendMode: null, decoder: null,
@@ -613,6 +620,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
       mission: p.mission ?? s.mission,
       causality: p.causality ?? s.causality,
       trial: p.trial ?? s.trial,
+      learning: p.learning ?? s.learning,
       connection,
     }
     // Browser-owned modes: the local engine is steering. Backend ticks
@@ -978,6 +986,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
     placementGhostRef.point = null
     set({ placement: 'none', trialArm: null, paused: false })
     get().logEvent('randomised trial requested (server picks kind/place)')
+  },
+  runLearning: () => {
+    sendMut({ type: 'run_learning', trials: 20, extinction: 6 })
+    get().logEvent('conditioning run: odor A rewarded, B unrewarded, then extinction (modelled plasticity)')
+  },
+  resetLearning: () => {
+    sendMut({ type: 'reset_learning' })
+    set({ learning: IDLE_LEARNING })
+    get().logEvent('associative memory reset')
   },
   stopTrial: () => {
     sendMut({ type: 'stop_trial' })

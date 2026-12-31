@@ -19,7 +19,7 @@ export interface CausalityTrace {
   sensors: Record<string, number>
   channels_injected: Record<string, number>
   pools: Record<string, PoolReadout>
-  taste_pool: { mean: null; count: 0; label: string; route: string }
+  taste_pool: { mean: number | null; count: number; label: string; route: string }
   components: Record<string, ComponentSplit>
   commands_raw: Record<string, number>
   commands: Record<string, number>
@@ -94,9 +94,10 @@ export function parseCausality(v: unknown): CausalityTrace | undefined {
     channels_injected: numRecord(c.channels_injected),
     pools,
     taste_pool: {
-      mean: null, count: 0,
+      mean: numOrNull(c.taste_pool?.mean),
+      count: num(c.taste_pool?.count),
       label: str(c.taste_pool?.label) ||
-        'no labelled gustatory/proboscis pool in extract',
+        'no labelled gustatory pool in extract',
       route: str(c.taste_pool?.route) ||
         'modelled taste -> labelled interface terms only',
     },
@@ -198,8 +199,11 @@ export function traceRows(c: CausalityTrace): TraceRow[] {
       sensorLabel: `sweet ${fmt(s.taste_sweet)} · bitter ${fmt(s.taste_bitter)}` +
         ` · feeding ${fmt(s.feeding)}`,
       sensorValue: Math.max(s.taste_sweet ?? 0, s.taste_bitter ?? 0),
-      poolLabel: 'no taste pool in extract — interface only',
-      pool: { mean: null, count: 0 },
+      poolLabel: c.taste_pool.count > 0
+        ? `gustatory ${fmt(c.taste_pool.mean)} (${c.taste_pool.count})` +
+          ' taste intensity; valence interface'
+        : 'no taste pool in extract — interface only',
+      pool: { mean: c.taste_pool.mean, count: c.taste_pool.count },
       motorLabel: `proboscis ${fmt(cmd.proboscis_extend)}`,
       commandValue: cmd.proboscis_extend ?? 0,
       split: c.components.proboscis_extend,

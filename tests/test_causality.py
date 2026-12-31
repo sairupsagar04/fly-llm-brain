@@ -141,12 +141,13 @@ class TestChannelCausalityRate(CausalityBase):
 
     def test_looming_escape_steady_and_components(self):
         filt, raw, _sim = self.steady_rate(LOOMING_WORLD)
-        self.assertGreater(filt["escape"], 0.3)    # measured 0.789
+        self.assertGreater(filt["escape"], 0.3)    # measured 0.884
         comp = raw["components"]["escape"]
-        # Connectome escape is real but sub-threshold alone (~0.24);
-        # the labelled looming interface term carries the rest.
-        self.assertGreater(comp["connectome"], 0.15)
-        self.assertLess(comp["connectome"], 0.3)
+        # Connectome escape ~0.334 after the 2026-12-31 gain
+        # rebalance (escape gain 5 -> 7); the labelled looming
+        # interface term still carries the majority.
+        self.assertGreater(comp["connectome"], 0.25)
+        self.assertLess(comp["connectome"], 0.45)
         self.assertAlmostEqual(comp["interface_looming"], 0.55)
         self.assertAlmostEqual(
             comp["connectome"] + comp["interface_total"],

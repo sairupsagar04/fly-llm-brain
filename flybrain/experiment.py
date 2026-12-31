@@ -79,11 +79,16 @@ def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
     # filter ramp from zero (same convention as the live session's
     # first-tick seeding after warm-up).
     cruise_pop = warm.motor_population_readout(conn)
+    cruise_side = warm.motor_population_by_side(conn)
     if gf_cut:
         cruise_pop = {**cruise_pop, "escape_jump": 0.0}
+        cruise_side = {**cruise_side, "escape_jump:left": 0.0,
+                       "escape_jump:right": 0.0}
     filt.update(decode_calibrated(cruise_pop, CRUISE_CHANNELS,
                                   brain_source=brain_source,
-                                  mode="rate"), 1.0 / TICK_HZ)
+                                  mode="rate",
+                                  population_by_side=cruise_side),
+                1.0 / TICK_HZ)
     latency_ticks = None
     peak_escape = peak_iface = 0.0
     peak_conn = -999.0  # cut condition is negative; never floor at 0
@@ -98,10 +103,14 @@ def _run_trial(conn, brain_source, ramp_ticks, gf_cut, seed):
                         STEPS_PER_TICK, activation)
         activation = list(sim.final)
         pop = sim.motor_population_readout(conn)
+        side = sim.motor_population_by_side(conn)
         if gf_cut:
             pop = {**pop, "escape_jump": 0.0}
+            side = {**side, "escape_jump:left": 0.0,
+                    "escape_jump:right": 0.0}
         raw = decode_calibrated(pop, channels,
-                                brain_source=brain_source, mode="rate")
+                                brain_source=brain_source, mode="rate",
+                                population_by_side=side)
         commands = filt.update(raw, 1.0 / TICK_HZ)
         comp = raw["components"]["escape"]
         peak_escape = max(peak_escape, commands["escape"])
@@ -169,6 +178,12 @@ class _FastEngine:
                 conn.index[n.id])
         self.motor_idx = {k: np.asarray(v, dtype=int)
                           for k, v in motor.items()}
+        motor_side: dict[str, list] = {}
+        for n in conn.by_role("motor"):
+            key = f"{n.action or n.name or n.id}:{n.side or 'unknown'}"
+            motor_side.setdefault(key, []).append(conn.index[n.id])
+        self.motor_side_idx = {k: np.asarray(v, dtype=int)
+                               for k, v in motor_side.items()}
         self.n = conn.n
         self._warm = None
         self._cruise_pop = None
@@ -191,6 +206,10 @@ class _FastEngine:
     def _pop(self, a):
         return {k: float(a[idx].mean()) if len(idx) else 0.0
                 for k, idx in self.motor_idx.items()}
+
+    def _pop_side(self, a):
+        return {k: float(a[idx].mean()) if len(idx) else 0.0
+                for k, idx in self.motor_side_idx.items()}
 
     def warm(self):
         if self._warm is None:
@@ -216,15 +235,20 @@ def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
     rng = random.Random(seed)
     peak = rng.uniform(0.92, 1.0)
     warm, cruise_pop = eng.warm()
+    cruise_side = eng._pop_side(warm)
     # Modelled trial variation, paired across intact/cut by seed.
     noise = np.random.default_rng(seed).normal(0.0, 0.01, eng.n)
     activation = warm + noise
     filt = CommandFilter()
     if gf_cut:
         cruise_pop = {**cruise_pop, "escape_jump": 0.0}
+        cruise_side = {**cruise_side, "escape_jump:left": 0.0,
+                       "escape_jump:right": 0.0}
     filt.update(decode_calibrated(cruise_pop, CRUISE_CHANNELS,
                                   brain_source=brain_source,
-                                  mode="rate"), 1.0 / TICK_HZ)
+                                  mode="rate",
+                                  population_by_side=cruise_side),
+                1.0 / TICK_HZ)
     latency_ticks = None
     peak_escape = peak_iface = 0.0
     peak_conn = -999.0
@@ -238,10 +262,14 @@ def _run_trial_fast(conn, brain_source, ramp_ticks, gf_cut, seed):
         activation = eng._step(activation, eng._input(channels),
                                STEPS_PER_TICK)
         pop = eng._pop(activation)
+        side = eng._pop_side(activation)
         if gf_cut:
             pop = {**pop, "escape_jump": 0.0}
+            side = {**side, "escape_jump:left": 0.0,
+                    "escape_jump:right": 0.0}
         raw = decode_calibrated(pop, channels,
-                                brain_source=brain_source, mode="rate")
+                                brain_source=brain_source, mode="rate",
+                                population_by_side=side)
         commands = filt.update(raw, 1.0 / TICK_HZ)
         comp = raw["components"]["escape"]
         peak_escape = max(peak_escape, commands["escape"])
@@ -468,9 +496,19 @@ def honesty_info(brain_source="malecns") -> dict:
             "Activity is modelled: abstract rate / LIF dynamics, not "
             "fitted biophysics; transmitter signs are predicted, "
             "not measured per synapse.",
-            "Sugar/bitter taste, feeding and proboscis extension are "
-            "modelled interface terms -- the extract has no "
-            "gustatory/proboscis neurons.",
+            "Taste intensity drives the real 211-neuron MaleCNS "
+            "gustatory pool, but annotations carry no sweet/bitter "
+            "valence and there is no proboscis motor pool -- "
+            "valence, feeding and proboscis extension are modelled "
+            "interface terms.",
+            "Odor->food learning is a labelled Rescorla-Wagner "
+            "associative weight (modelled plasticity), not "
+            "mushroom-body learning and not connectome output.",
+            "MaleCNS turn readout is an evoked composite of three "
+            "motor pools' side differences with measured cruise "
+            "baselines subtracted (readout selection + interface "
+            "gains); odor sign still comes from the interface term "
+            "because the graph does not lateralise odor correctly.",
             "World, body physics, looming channel and experiment "
             "trial variation are modelled; sim latency ticks are "
             "not biological milliseconds.",

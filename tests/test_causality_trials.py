@@ -42,10 +42,11 @@ class TestCausalityTrace(unittest.TestCase):
         self.assertEqual(c["pools"]["lc4_right"]["count"], 55)
         self.assertEqual(c["pools"]["dnp01"]["count"], 2)
         self.assertIsNotNone(c["pools"]["orn_left"]["mean"])
-        # Taste: no pool, never invented.
-        self.assertEqual(c["taste_pool"]["count"], 0)
-        self.assertIsNone(c["taste_pool"]["mean"])
-        self.assertIn("interface", c["taste_pool"]["route"])
+        # Taste: real 211-neuron gustatory pool (intensity only;
+        # valence interface, never invented).
+        self.assertEqual(c["taste_pool"]["count"], 211)
+        self.assertIsNotNone(c["taste_pool"]["mean"])
+        self.assertIn("valence", c["taste_pool"]["route"])
         # Split shares add up where signal exists; honesty stated.
         turn = c["components"]["turn"]
         if turn["interface_share"] is not None:

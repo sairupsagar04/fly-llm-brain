@@ -1,5 +1,5 @@
 {
- "_warning": "REAL MaleCNS v1.0 (adult MALE CNS) subcircuit, CC BY 4.0. Neurotransmitters are consensus PREDICTIONS, not measurements. Sensory/motor action labels are a documented simulator-interface heuristic. See provenance.json.",
+ "_warning": "REAL MaleCNS v1.0 (adult MALE CNS) subcircuit, CC BY 4.0. Neurotransmitters are consensus PREDICTIONS, not measurements. Sensory/motor action labels are a documented simulator-interface heuristic. See provenance.json. Gustatory-class neurons (211) are labelled sensory/gustatory: MaleCNS annotations carry no sweet/bitter valence (receptorType only putative ppk23/ppk25/IR52b), so the pool carries taste intensity and valence stays a labelled interface term.",
  "neurons": [
   {
    "id": "10001",
@@ -12397,11 +12397,12 @@
   {
    "id": "13491",
    "name": "PhG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "13497",
@@ -17060,11 +17061,12 @@
   {
    "id": "15695",
    "name": "PhG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "15696",
@@ -25455,11 +25457,12 @@
   {
    "id": "21105",
    "name": "PhG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "21110",
@@ -27378,11 +27381,12 @@
   {
    "id": "22603",
    "name": "PhG10",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "22607",
@@ -28143,11 +28147,12 @@
   {
    "id": "23209",
    "name": "PhG11",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "23220",
@@ -38033,11 +38038,12 @@
   {
    "id": "33339",
    "name": "LB3d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "33342",
@@ -40098,11 +40104,12 @@
   {
    "id": "36812",
    "name": "LgAG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "36821",
@@ -41763,11 +41770,12 @@
   {
    "id": "40206",
    "name": "PhG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "40209",
@@ -42591,11 +42599,12 @@
   {
    "id": "42028",
    "name": "PhG15",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "42031",
@@ -43755,11 +43764,12 @@
   {
    "id": "44816",
    "name": "LB1e",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "44861",
@@ -45560,11 +45570,12 @@
   {
    "id": "50059",
    "name": "PhG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "50070",
@@ -46724,11 +46735,12 @@
   {
    "id": "54104",
    "name": "LB1d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "54122",
@@ -47177,11 +47189,12 @@
   {
    "id": "55883",
    "name": "PhG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "55925",
@@ -47774,11 +47787,12 @@
   {
    "id": "58532",
    "name": "LgAG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "58689",
@@ -47891,11 +47905,12 @@
   {
    "id": "59198",
    "name": "LgAG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "59277",
@@ -48037,11 +48052,12 @@
   {
    "id": "60056",
    "name": "LgAG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "60059",
@@ -48245,11 +48261,12 @@
   {
    "id": "60774",
    "name": "LgAG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "60889",
@@ -48371,11 +48388,12 @@
   {
    "id": "61311",
    "name": "LgAG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "61417",
@@ -48939,11 +48957,12 @@
   {
    "id": "64399",
    "name": "LgAG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "64558",
@@ -48957,11 +48976,12 @@
   {
    "id": "64607",
    "name": "LgAG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "64651",
@@ -49844,11 +49864,12 @@
   {
    "id": "69544",
    "name": "LgAG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "69631",
@@ -50070,11 +50091,12 @@
   {
    "id": "71254",
    "name": "LB3b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "71309",
@@ -50088,11 +50110,12 @@
   {
    "id": "71330",
    "name": "PhG10",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "71404",
@@ -50234,20 +50257,22 @@
   {
    "id": "72047",
    "name": "LB4b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "72059",
    "name": "LB3c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "72064",
@@ -50542,11 +50567,12 @@
   {
    "id": "73646",
    "name": "LgAG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "73667",
@@ -50952,11 +50978,12 @@
   {
    "id": "75730",
    "name": "PhG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "75743",
@@ -51071,11 +51098,12 @@
   {
    "id": "76330",
    "name": "LgAG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "76504",
@@ -51135,11 +51163,12 @@
   {
    "id": "76789",
    "name": "LgAG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "76803",
@@ -51334,11 +51363,12 @@
   {
    "id": "77868",
    "name": "LB2a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "77876",
@@ -51398,11 +51428,12 @@
   {
    "id": "78240",
    "name": "LB3c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "78541",
@@ -51808,11 +51839,12 @@
   {
    "id": "81228",
    "name": "PhG14",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "81238",
@@ -51835,11 +51867,12 @@
   {
    "id": "81442",
    "name": "LgAG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "81505",
@@ -51881,11 +51914,12 @@
   {
    "id": "81741",
    "name": "LB1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "81810",
@@ -52246,11 +52280,12 @@
   {
    "id": "84693",
    "name": "LgAG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "84698",
@@ -52400,11 +52435,12 @@
   {
    "id": "85806",
    "name": "LB3c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "85994",
@@ -52491,11 +52527,12 @@
   {
    "id": "86931",
    "name": "PhG1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "87045",
@@ -52617,11 +52654,12 @@
   {
    "id": "87710",
    "name": "LgAG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "87725",
@@ -52770,11 +52808,12 @@
   {
    "id": "88607",
    "name": "LgAG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "89039",
@@ -52976,11 +53015,12 @@
   {
    "id": "91221",
    "name": "LgAG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "91275",
@@ -52994,11 +53034,12 @@
   {
    "id": "91302",
    "name": "LgAG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "91461",
@@ -53031,11 +53072,12 @@
   {
    "id": "91673",
    "name": "LgAG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "91685",
@@ -53141,11 +53183,12 @@
   {
    "id": "92440",
    "name": "LB3c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "92460",
@@ -53186,20 +53229,22 @@
   {
    "id": "92777",
    "name": "LgAG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "92929",
    "name": "LgAG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "92973",
@@ -53222,11 +53267,12 @@
   {
    "id": "93290",
    "name": "LB3d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "93352",
@@ -53297,11 +53343,12 @@
   {
    "id": "94281",
    "name": "LgAG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "94366",
@@ -53334,11 +53381,12 @@
   {
    "id": "94719",
    "name": "LgAG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "94780",
@@ -53388,11 +53436,12 @@
   {
    "id": "95057",
    "name": "LgAG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "95075",
@@ -53461,11 +53510,12 @@
   {
    "id": "95462",
    "name": "LgAG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "95480",
@@ -53646,11 +53696,12 @@
   {
    "id": "97180",
    "name": "LgAG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "97192",
@@ -54378,11 +54429,12 @@
   {
    "id": "107241",
    "name": "LB1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "107348",
@@ -54433,11 +54485,12 @@
   {
    "id": "107589",
    "name": "LgAG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "107808",
@@ -54533,11 +54586,12 @@
   {
    "id": "109574",
    "name": "PhG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "109842",
@@ -54699,11 +54753,12 @@
   {
    "id": "111660",
    "name": "LB1e",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "111689",
@@ -54880,11 +54935,12 @@
   {
    "id": "114239",
    "name": "LB2b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "114438",
@@ -55018,11 +55074,12 @@
   {
    "id": "115666",
    "name": "LB1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "115719",
@@ -55045,11 +55102,12 @@
   {
    "id": "116066",
    "name": "LgAG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "116079",
@@ -55191,11 +55249,12 @@
   {
    "id": "117577",
    "name": "LgAG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "117649",
@@ -55536,11 +55595,12 @@
   {
    "id": "122806",
    "name": "LB4b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "123123",
@@ -55676,11 +55736,12 @@
   {
    "id": "125111",
    "name": "LB1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "125324",
@@ -55705,11 +55766,12 @@
   {
    "id": "125405",
    "name": "LB3d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "125525",
@@ -55951,20 +56013,22 @@
   {
    "id": "128051",
    "name": "PhG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "128129",
    "name": "LB4b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "128209",
@@ -56041,11 +56105,12 @@
   {
    "id": "129171",
    "name": "LB3d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "129251",
@@ -56097,11 +56162,12 @@
   {
    "id": "129802",
    "name": "dorsal_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "129826",
@@ -56252,11 +56318,12 @@
   {
    "id": "132583",
    "name": "PhG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "132681",
@@ -56412,20 +56479,22 @@
   {
    "id": "136183",
    "name": "LB3a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "136276",
    "name": "LB2c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "136326",
@@ -56506,11 +56575,12 @@
   {
    "id": "137497",
    "name": "LB1e",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "137979",
@@ -56582,11 +56652,12 @@
   {
    "id": "138437",
    "name": "LgAG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "138786",
@@ -56601,11 +56672,12 @@
   {
    "id": "139178",
    "name": "LB1d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "139287",
@@ -56685,11 +56757,12 @@
   {
    "id": "140619",
    "name": "LB3a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "140734",
@@ -56713,11 +56786,12 @@
   {
    "id": "140790",
    "name": "LgAG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "140899",
@@ -56740,11 +56814,12 @@
   {
    "id": "141234",
    "name": "LgAG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "141402",
@@ -56786,11 +56861,12 @@
   {
    "id": "141663",
    "name": "LB3a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "142188",
@@ -56891,11 +56967,12 @@
   {
    "id": "144334",
    "name": "LB1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "144399",
@@ -56928,11 +57005,12 @@
   {
    "id": "144990",
    "name": "LgAG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "145019",
@@ -56965,11 +57043,12 @@
   {
    "id": "146047",
    "name": "dorsal_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "146121",
@@ -57012,20 +57091,22 @@
   {
    "id": "146756",
    "name": "claw_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "146880",
    "name": "claw_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "147221",
@@ -57166,11 +57247,12 @@
   {
    "id": "149384",
    "name": "claw_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "149658",
@@ -57204,11 +57286,12 @@
   {
    "id": "151220",
    "name": "claw_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "151291",
@@ -57241,20 +57324,22 @@
   {
    "id": "152400",
    "name": "LB4b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "152432",
    "name": "dorsal_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "152436",
@@ -57344,11 +57429,12 @@
   {
    "id": "154359",
    "name": "LB1e",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "154522",
@@ -57362,11 +57448,12 @@
   {
    "id": "154544",
    "name": "LB1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "155002",
@@ -57581,11 +57668,12 @@
   {
    "id": "158610",
    "name": "LgAG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "158788",
@@ -57696,11 +57784,12 @@
   {
    "id": "159772",
    "name": "LB3b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "160011",
@@ -57753,11 +57842,12 @@
   {
    "id": "160435",
    "name": "LB3a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "160438",
@@ -57898,11 +57988,12 @@
   {
    "id": "162773",
    "name": "PhG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "162830",
@@ -57946,20 +58037,22 @@
   {
    "id": "163395",
    "name": "LB1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "163597",
    "name": "LB3b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "163672",
@@ -58282,11 +58375,12 @@
   {
    "id": "170947",
    "name": "dorsal_tpGRN",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "171201",
@@ -58674,11 +58768,12 @@
   {
    "id": "179773",
    "name": "PhG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "180043",
@@ -58692,11 +58787,12 @@
   {
    "id": "180415",
    "name": "PhG12",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "181541",
@@ -58758,11 +58854,12 @@
   {
    "id": "183084",
    "name": "LB3b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "185298",
@@ -59148,11 +59245,12 @@
   {
    "id": "194138",
    "name": "PhG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "195270",
@@ -59450,11 +59548,12 @@
   {
    "id": "208885",
    "name": "LB1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "209402",
@@ -59851,11 +59950,12 @@
   {
    "id": "223836",
    "name": "LB2c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "225552",
@@ -60064,11 +60164,12 @@
   {
    "id": "246432",
    "name": "PhG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "246941",
@@ -60152,11 +60253,12 @@
   {
    "id": "253648",
    "name": "LB2c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "254321",
@@ -60475,11 +60577,12 @@
   {
    "id": "303314",
    "name": "PhG14",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "304589",
@@ -60639,11 +60742,12 @@
   {
    "id": "451940",
    "name": "PhG1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "459330",
@@ -60776,20 +60880,22 @@
   {
    "id": "511882",
    "name": "LB1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "511883",
    "name": "PhG12",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "511890",
@@ -61184,11 +61290,12 @@
   {
    "id": "512486",
    "name": "PhG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "512494",
@@ -61422,20 +61529,22 @@
   {
    "id": "512913",
    "name": "LB2a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "512914",
    "name": "PhG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "512921",
@@ -61824,20 +61933,22 @@
   {
    "id": "513646",
    "name": "PhG16",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "513647",
    "name": "PhG11",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "513690",
@@ -62112,11 +62223,12 @@
   {
    "id": "514188",
    "name": "PhG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "514195",
@@ -62348,20 +62460,22 @@
   {
    "id": "514546",
    "name": "LB1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "514547",
    "name": "LB1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "514623",
@@ -62776,11 +62890,12 @@
   {
    "id": "515650",
    "name": "LB4a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "515656",
@@ -63165,11 +63280,12 @@
   {
    "id": "516654",
    "name": "LgAG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "sensory_ascending",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "516692",
@@ -63494,20 +63610,22 @@
   {
    "id": "517256",
    "name": "PhG13",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "517257",
    "name": "PhG13",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "517320",
@@ -63802,11 +63920,12 @@
   {
    "id": "517889",
    "name": "PhG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "517906",
@@ -63820,11 +63939,12 @@
   {
    "id": "517916",
    "name": "LB2c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "517925",
@@ -65605,11 +65725,12 @@
   {
    "id": "520887",
    "name": "PhG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "520891",
@@ -66786,38 +66907,42 @@
   {
    "id": "522752",
    "name": "LB1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "522755",
    "name": "PhG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "522756",
    "name": "PhG1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "522757",
    "name": "PhG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "522793",
@@ -68853,11 +68978,12 @@
   {
    "id": "529229",
    "name": "PhG15",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "529275",
@@ -70291,11 +70417,12 @@
   {
    "id": "534896",
    "name": "PhG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "534901",
@@ -71069,11 +71196,12 @@
   {
    "id": "549024",
    "name": "LB1d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "549229",
@@ -71441,11 +71569,12 @@
   {
    "id": "557092",
    "name": "PhG1c",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "557380",
@@ -71606,11 +71735,12 @@
   {
    "id": "561653",
    "name": "PhG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "562165",
@@ -72182,47 +72312,52 @@
   {
    "id": "803887",
    "name": "LgLG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "803913",
    "name": "LgLG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "804476",
    "name": "WG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "804834",
    "name": "WG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "804864",
    "name": "LgLG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "805362",
@@ -72245,20 +72380,22 @@
   {
    "id": "805646",
    "name": "WG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "805659",
    "name": "LgLG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "805992",
@@ -72272,20 +72409,22 @@
   {
    "id": "806127",
    "name": "LgLG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806194",
    "name": "LgLG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806232",
@@ -72299,29 +72438,32 @@
   {
    "id": "806323",
    "name": "LgLG6",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806585",
    "name": "WG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806645",
    "name": "LgLG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806736",
@@ -72335,11 +72477,12 @@
   {
    "id": "806784",
    "name": "LgLG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "806876",
@@ -72353,65 +72496,72 @@
   {
    "id": "807019",
    "name": "LgLG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "807168",
    "name": "WG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "807234",
    "name": "LgLG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "807285",
    "name": "WG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "807472",
    "name": "LgLG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "807656",
    "name": "LgLG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "807690",
    "name": "WG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "807820",
@@ -72425,47 +72575,52 @@
   {
    "id": "807958",
    "name": "LgLG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "808695",
    "name": "LgLG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "808700",
    "name": "LgLG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "808812",
    "name": "LgLG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "808825",
    "name": "LgLG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "809001",
@@ -72479,56 +72634,62 @@
   {
    "id": "809227",
    "name": "LgLG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "809352",
    "name": "LgLG5",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "glutamate"
+   "neurotransmitter": "glutamate",
+   "modality": "gustatory"
   },
   {
    "id": "809364",
    "name": "LgLG1b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "809483",
    "name": "LgLG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "809711",
    "name": "LgLG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "809833",
    "name": "LgLG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "809965",
@@ -72542,47 +72703,52 @@
   {
    "id": "810049",
    "name": "LgLG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "810534",
    "name": "LgLG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "810550",
    "name": "LgLG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "810811",
    "name": "LgLG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "810846",
    "name": "LgLG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "810937",
@@ -72596,83 +72762,92 @@
   {
    "id": "811772",
    "name": "LgLG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "811821",
    "name": "WG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "811864",
    "name": "LgLG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "811890",
    "name": "WG3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "811957",
    "name": "WG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "812342",
    "name": "WG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "812571",
    "name": "WG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "812828",
    "name": "WG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "813227",
    "name": "WG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "813689",
@@ -72686,65 +72861,72 @@
   {
    "id": "814669",
    "name": "LgLG7",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "815103",
    "name": "WG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "815152",
    "name": "LgLG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "815519",
    "name": "LgLG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "815791",
    "name": "WG1",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "816083",
    "name": "LgLG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "816285",
    "name": "LgLG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "817019",
@@ -72758,56 +72940,62 @@
   {
    "id": "824848",
    "name": "SNxxxx",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "828585",
    "name": "SNch05",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "838808",
    "name": "SNxxxx",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "839490",
    "name": "SNch05",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "850165",
    "name": "SNch05",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "850230",
    "name": "SNch05",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "901019",
@@ -72821,20 +73009,22 @@
   {
    "id": "901926",
    "name": "PhG4",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "902216",
    "name": "PhG9",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "902646",
@@ -72867,11 +73057,12 @@
   {
    "id": "908743",
    "name": "LB4a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "913441",
@@ -72885,20 +73076,22 @@
   {
    "id": "917499",
    "name": "LB4a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "917934",
    "name": "PhG1a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "918582",
@@ -72912,11 +73105,12 @@
   {
    "id": "918869",
    "name": "LB2d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "922342",
@@ -72941,11 +73135,12 @@
   {
    "id": "923713",
    "name": "PhG8",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "924571",
@@ -73006,11 +73201,12 @@
   {
    "id": "943302",
    "name": "PhG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "955281",
@@ -73033,29 +73229,32 @@
   {
    "id": "120770012",
    "name": "LB2a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "129424482",
    "name": "PhG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "155143464",
    "name": "PhG16",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "191621217",
@@ -73098,11 +73297,12 @@
   {
    "id": "285495498",
    "name": "LB2d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "301173705",
@@ -73117,11 +73317,12 @@
   {
    "id": "338530985",
    "name": "LB2d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "357238889",
@@ -73144,20 +73345,22 @@
   {
    "id": "388968038",
    "name": "LB4a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "421193662",
    "name": "LB2b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "451788176",
@@ -73180,29 +73383,32 @@
   {
    "id": "602736959",
    "name": "LB1d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "684077918",
    "name": "PhG2",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "723961295",
    "name": "LB2b",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "799497476",
@@ -73217,20 +73423,22 @@
   {
    "id": "824721257",
    "name": "LB2d",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "919015263",
    "name": "LB2a",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "955658695",
@@ -73244,29 +73452,32 @@
   {
    "id": "1026733570",
    "name": "LB3",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "cb_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": ""
+   "neurotransmitter": "",
+   "modality": "gustatory"
   },
   {
    "id": "1051642277",
    "name": "SNxxxx",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "left",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   },
   {
    "id": "1053078286",
    "name": "SNxxxx",
-   "role": "interneuron",
+   "role": "sensory",
    "side": "right",
    "super_class": "vnc_sensory",
    "cell_class": "gustatory",
-   "neurotransmitter": "acetylcholine"
+   "neurotransmitter": "acetylcholine",
+   "modality": "gustatory"
   }
  ]
 }

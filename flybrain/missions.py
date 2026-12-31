@@ -51,8 +51,9 @@ MISSIONS = {
                      "land and feed. Tasting bitter up close "
                      "counts as the wrong choice.",
         "stimulus": "two odor plumes; valence only on taste "
-                    "(modelled gustatory, no gustatory neurons "
-                    "in the extract)",
+                    "(gustatory pool carries taste intensity; "
+                    "sweet/bitter valence is a labelled interface "
+                    "term)",
         "timeout_s": 35.0,
     },
     "obstacle": {

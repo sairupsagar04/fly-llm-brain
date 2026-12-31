@@ -11,8 +11,11 @@ Selection (deterministic, documented in provenance.json):
 - Sensory seeds: LPLC2 -> looming (all), LC4 -> vision_left/right by
   somaSide (all), ORN_* -> odor_left/right by rootSide (somaSide is
   null for ORNs in MaleCNS), capped per (type, side).
-- Gustatory class neurons capped per type, kept as interneuron seeds
-  (no gustatory channel in the simulator interface yet; labelled).
+- Gustatory class neurons capped per type, labelled sensory/
+  gustatory and driven as one taste-intensity pool. MaleCNS
+  annotations carry NO sweet/bitter valence for these types
+  (receptorType only putative ppk23/ppk25/IR52b on a subset), so
+  valence must stay a labelled interface term downstream.
 - Motor seeds: DNp01 (giant fiber) -> escape_jump, DNa01/DNa02 ->
   turn_left/right by somaSide, DNb01 -> walk, other DNp* -> flight
   capped by whole types. Action labels are a simulator-interface
@@ -156,8 +159,14 @@ def main(argv=None):
     for ct in sorted(gust_groups):
         for bid in sorted(gust_groups[ct])[:GUST_PER_TYPE]:
             if bid not in seeds:
-                seeds[bid] = ("interneuron", "gustatory_seed"); gust_kept += 1
-    sensory_ids = {b for b, (r, _) in seeds.items() if r == "sensory"}
+                seeds[bid] = ("sensory", "gustatory"); gust_kept += 1
+    # NOTE: shipped extract (2026-12-30) ranked interneurons with
+    # gustatory seeds NOT counted as sensory; they were relabelled
+    # sensory/gustatory in place 2026-12-31 without re-extracting,
+    # so a fresh run may select a slightly different interneuron
+    # set. Provenance in data-malecns/ records the shipped set.
+    sensory_ids = {b for b, (r, _) in seeds.items() if r == "sensory"
+                   and seeds[b][1] != "gustatory"}
     motor_ids = {b for b, (r, _) in seeds.items() if r == "motor"}
     print(f"annotations {len(ann)}; seeds sensory={len(sensory_ids)} "
           f"motor={len(motor_ids)} gustatory={gust_kept} foma={foma_count}")

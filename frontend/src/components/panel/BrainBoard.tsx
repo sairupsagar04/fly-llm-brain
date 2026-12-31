@@ -9,6 +9,7 @@ import {
   HONESTY_FALLBACK, VALIDATION_FALLBACK, experimentCsv, simValueForRow,
   type GfExperimentState,
 } from '../../sim/experiment'
+import { curvePoints } from '../../sim/learning'
 
 function Sparkline({ history }: { history: number[] }) {
   if (history.length < 2) {
@@ -103,6 +104,7 @@ export default function BrainBoard() {
   const gfCut = useSimStore(s => s.gfCut)
   const experiment = useSimStore(s => s.experiment)
   const proboscisExtend = useSimStore(s => s.proboscisExtend)
+  const learning = useSimStore(s => s.learning)
   const validation = health?.validation_panel ?? VALIDATION_FALLBACK
   const honesty = health?.honesty ?? HONESTY_FALLBACK
   const downloadCsv = useCallback(() => {
@@ -278,6 +280,46 @@ export default function BrainBoard() {
             </li>
           ))}
         </ul>
+      </Section>
+
+      <Section label="Associative learning" title="ODOR→FOOD LEARNING (MODELLED)">
+        <p className="fineprint">
+          Rescorla–Wagner associative weight (α={learning.alpha}):
+          odor A paired with sugar, odor B unrewarded, then
+          extinction. Modelled plasticity — not mushroom-body
+          learning, not connectome output. Learned bias adds a
+          bounded interface turn toward odor (max {learning.bias_max}).
+        </p>
+        <div className="scenario-row">
+          <Button variant="primary" disabled={!live}
+            onClick={() => useSimStore.getState().runLearning()}>
+            Run conditioning (20+6)
+          </Button>
+          <Button disabled={!live}
+            onClick={() => useSimStore.getState().resetLearning()}>
+            Reset memory
+          </Button>
+        </div>
+        <p className="mission-metrics">
+          w(odor A) {learning.weights.odor_a?.toFixed(3) ?? '0.000'} ·
+          w(odor B) {learning.weights.odor_b?.toFixed(3) ?? '0.000'} ·
+          bias {learning.learned_odor_bias.toFixed(3)} ·
+          trials {learning.history.length}
+        </p>
+        {learning.history.length >= 2 && (
+          <svg viewBox="0 0 248 64" className="sparkline" role="img"
+            aria-label="Learning curve: odor A weight rises with reward, decays in extinction; odor B stays near zero">
+            <polyline points={curvePoints(learning.history, 'odor_a')}
+              fill="none" stroke={tokens.meadow} strokeWidth={1.8} />
+            <polyline points={curvePoints(learning.history, 'odor_b')}
+              fill="none" stroke={tokens.muted} strokeWidth={1.2}
+              strokeDasharray="3 2" />
+            <text x={6} y={11} fontSize={8.5} fontFamily={tokens.mono}
+              fill={tokens.muted}>
+              w(A) rewarded → extinction · w(B) unrewarded
+            </text>
+          </svg>
+        )}
       </Section>
 
       <Section label="What I made up" title="WHAT I MADE UP">

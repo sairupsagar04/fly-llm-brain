@@ -65,7 +65,8 @@ VISION_HALF_ANGLE = 1.6
 # food at cruise height never reaches (max ~0.62), so it never
 # fired. Feeding is the proboscis-extension drive near sugar,
 # suppressed by bitter; both are labelled modelled in the payload
-# components (the extract has no gustatory/proboscis neurons).
+# components (gustatory pool = taste intensity only; no
+# sweet/bitter valence in annotations, no proboscis motor pool).
 TASTE_RANGE = 2.0
 FEEDING_RANGE = 0.9
 FOOD_KINDS = ("sugar", "bitter")
@@ -357,12 +358,14 @@ def channels_from_sensory(s: dict) -> dict:
     """Sensory dict -> connectome channel injection.
 
     Tonic vision_center from light keeps flight drive alive in cruise
-    (a stated modelling choice, not a measurement). Gustatory is the
-    sweet-taste level (contact chemoreception proxy); taste_bitter /
-    bitter_side / feeding ride along for the decoder's labelled
-    interface terms -- sensory_from_channels ignores them, so they
-    never masquerade as connectome input. The old gustatory derived
-    from odor > 0.75 never fired for a single food (fix B).
+    (a stated modelling choice, not a measurement). Gustatory is
+    taste INTENSITY, max(sweet, bitter): the MaleCNS extract's 211
+    gustatory-class neurons are driven as one pool, but MaleCNS
+    annotations carry no sweet/bitter valence for these types, so
+    valence (approach/proboscis vs rejection) stays in the decoder's
+    labelled interface terms via taste_sweet/taste_bitter/
+    bitter_side/feeding. The old gustatory derived from odor > 0.75
+    never fired for a single food (fix B).
     """
     return {
         "vision_left": s["vision_left"],
@@ -371,7 +374,8 @@ def channels_from_sensory(s: dict) -> dict:
         "looming": s["looming"],
         "odor_left": s["odor_left"],
         "odor_right": s["odor_right"],
-        "gustatory": s.get("taste_sweet", 0.0),
+        "gustatory": max(s.get("taste_sweet", 0.0),
+                         s.get("taste_bitter", 0.0)),
         "taste_sweet": s.get("taste_sweet", 0.0),
         "taste_bitter": s.get("taste_bitter", 0.0),
         "bitter_side": s.get("bitter_side", 0.0),
@@ -416,6 +420,14 @@ def step_body(world: World, commands: dict, sensory: dict, dt: float) -> str:
     world.heading = math.atan2(math.sin(world.heading + turn * dt),
                                math.cos(world.heading + turn * dt))
     speed_t = 0.7 + commands["thrust"] * 2.2 + commands["escape"] * 2.2
+    if sensory.get("taste_sweet", 0.0) > 0.35 and \
+            sensory.get("taste_bitter", 0.0) < 0.4:
+        # Modelled body physics: tasting sugar slows the approach
+        # so landing is physically possible. (Since 2026-12-31 the
+        # gustatory pool also raises connectome thrust near food;
+        # without this the fly overshoots the 0.55 m landing radius
+        # and circles -- measured forage-mission timeout.)
+        speed_t *= 0.55
     world.speed_smooth += (_clamp(speed_t, 0.45, 4.4) - world.speed_smooth) * (1 - math.exp(-5 * dt))
     speed = world.speed_smooth
     ground_y = terrain_height(world.pos[0], world.pos[2])

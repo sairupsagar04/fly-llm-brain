@@ -61,6 +61,7 @@ from .experiment import (VALIDATION_PANEL, gf_neuron_ids, honesty_info,
 from .llm_provider import make_llm_client
 from .causality import TrialRunner, causality_info, causality_payload
 from .missions import MissionRunner, missions_info
+from .learning import AssociativeMemory, learning_info
 from .spiking import simulate_spiking
 from .translator import PANEL_SENSORS, ReadoutTranslator, ScenarioTranslator
 from .world import (COLLISION_CORRECTION_TICKS, COLLISION_DEEP_FRACTION,
@@ -274,6 +275,7 @@ def health_payload(conn, client, llm_available, normalize="post",
         "honesty": honesty_info(brain_source),
         "missions": missions_info(),
         "causality": causality_info(),
+        "learning": learning_info(),
     }
 
 
@@ -340,6 +342,9 @@ class Session:
         # only (flybrain/causality.py); guided-tour missions are the
         # demoted, labelled scripted-stimulus sequence.
         self.trial = TrialRunner()
+        # Odor->food associative learning (modelled Rescorla-Wagner
+        # plasticity, flybrain/learning.py -- not connectome).
+        self.learning = AssociativeMemory()
 
     def _log_event(self, kind: str, text: str):
         self.events.append({"tick": self.world.tick, "type": kind,
@@ -531,6 +536,20 @@ class Session:
                 self.gf_cut = self._gf_cut_before_mission
                 self._gf_cut_before_mission = None
             self._log_event("mission", "mission stopped")
+        elif t == "run_learning":
+            result = self.learning.run_conditioning(
+                trials=msg.get("trials", 20),
+                extinction=msg.get("extinction", 6))
+            self._log_event(
+                "learning",
+                "conditioning run: odor_a rewarded x"
+                f"{msg.get('trials', 20)}, odor_b unrewarded, "
+                f"extinction x{msg.get('extinction', 6)}; "
+                f"weights {result['weights']} (modelled "
+                "Rescorla-Wagner, not biology)")
+        elif t == "reset_learning":
+            self.learning.reset()
+            self._log_event("learning", "associative memory reset")
         elif t == "explain":
             # Explain NEVER injects: it explains the actual snapshot.
             self.trigger_llm("Explain the fly's current state.",
@@ -740,6 +759,7 @@ class Session:
         w = self.world
         sensory = sense(w)
         channels = channels_from_sensory(sensory)
+        channels["learned_odor_bias"] = self.learning.bias()
         for k, v in self.scenario_channels.items():
             channels[k] = max(channels.get(k, 0.0), v)
         self.scenario_channels = {k: v * 0.92 for k, v in
@@ -814,10 +834,18 @@ class Session:
             # component split shows exactly what was removed.
             motor_population = {**motor_population, "escape_jump": 0.0}
         motor_by_side = sim.motor_population_by_side(self.conn)
+        if self.gf_cut:
+            # The evoked composite turn readout uses the DNp01 side
+            # difference; cutting the giant fiber must zero that
+            # too, or the ablation would leak through the decoder.
+            motor_by_side = {**motor_by_side,
+                             "escape_jump:left": 0.0,
+                             "escape_jump:right": 0.0}
         self._last_motor = motor_raw
         commands_raw = decode_calibrated(
             motor_population, channels,
-            brain_source=self.brain_source, mode=self.mode)
+            brain_source=self.brain_source, mode=self.mode,
+            population_by_side=motor_by_side)
         # Interface low-pass + output deadband (not biology); raw
         # (pre-filter, post-calibration) commands ride the payload.
         commands = self._command_filter.update(commands_raw, dt)
@@ -922,6 +950,7 @@ class Session:
             "causality": causality,
             "trial": self.trial.payload(),
             "experiment": self.experiment,
+            "learning": self.learning.payload(),
             "decoder_calibration": calibration_info(self.brain_source),
             "events": list(self.events),
             "commands": {k: round(commands[k], 4) for k in
