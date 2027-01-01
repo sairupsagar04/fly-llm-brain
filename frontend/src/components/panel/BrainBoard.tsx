@@ -1,6 +1,10 @@
-import ConnectomeMiniGraph from './ConnectomeMiniGraph'
-import LabPanel from './LabPanel'
-import { memo, useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, memo, useCallback, useEffect, useState } from 'react'
+// Heavy rail panels (neuron lab graph/inspect/shuffle + mini
+// graph) split out of the main bundle; the HUD + telemetry rail
+// paint first, these stream in. Fallbacks say what is loading —
+// no fake graph is shown meanwhile.
+const LabPanel = lazy(() => import('./LabPanel'))
+const ConnectomeMiniGraph = lazy(() => import('./ConnectomeMiniGraph'))
 import {
   backendRef, derivePills, isBrowserOwnedMode, useSimStore, type ControlMode,
 } from '../../store/useSimStore'
@@ -249,7 +253,10 @@ export default function BrainBoard() {
         )}
       </header>
 
-      <LabPanel />
+      <Suspense fallback={
+        <p className="fineprint">Loading neuron lab…</p>}>
+        <LabPanel />
+      </Suspense>
 
       {(training.enabled || isBrowserOwnedMode(controlMode)) && (
       <Section label="Training"
@@ -268,7 +275,10 @@ export default function BrainBoard() {
       )}
 
       <Section label="Live neuron graph" title={<>LIVE NEURON GRAPH <span className="exc">— exc</span> <span className="inh">— inh</span></>}>
-        <ConnectomeMiniGraph />
+        <Suspense fallback={
+          <p className="fineprint">Loading neuron graph…</p>}>
+          <ConnectomeMiniGraph />
+        </Suspense>
       </Section>
 
       <Section label="Sensors" title="SENSORS">

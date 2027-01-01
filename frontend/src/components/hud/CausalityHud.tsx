@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { useSimStore, type TrialKind } from '../../store/useSimStore'
+import { buildDecisionStory } from '../../sim/decisionStory'
 import { fmt, splitLine, traceRows } from '../../sim/causality'
 import { Button } from '../../ui/primitives'
 
@@ -25,6 +27,32 @@ export default function CausalityHud() {
   const connection = useSimStore(s => s.connection)
   const controlMode = useSimStore(s => s.controlMode)
   const experiment = useSimStore(s => s.experiment)
+  const engineSource = useSimStore(s => s.engineSource)
+  const pureConnectome = useSimStore(s => s.pureConnectome)
+  const gfCut = useSimStore(s => s.gfCut)
+  const shuffleSeed = useSimStore(s => s.shuffleSeed)
+  const [exportNote, setExportNote] = useState<string | null>(null)
+  const story = () => buildDecisionStory({
+    trial, causality, engineSource, pureConnectome, gfCut,
+    shuffleSeed, url: window.location.href,
+  })
+  const copyStory = async () => {
+    try {
+      await navigator.clipboard.writeText(story())
+      setExportNote('Decision story copied — paste it anywhere.')
+    } catch {
+      setExportNote('Copy blocked by the browser — use Download.')
+    }
+  }
+  const downloadStory = () => {
+    const blob = new Blob([story()], { type: 'text/plain' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = `fly-decision-story-seed-${trial.seed ?? 'none'}.txt`
+    a.click()
+    URL.revokeObjectURL(a.href)
+    setExportNote('Decision story downloaded (.txt).')
+  }
   const { armTrial, randomTrial, stopTrial } = useSimStore.getState()
   const live = (connection === 'connected' ||
     connection === 'connectome-only') &&
@@ -123,6 +151,14 @@ export default function CausalityHud() {
           </p>
           {trial.reason && <p className="trial-reason">{trial.reason}</p>}
         </div>
+      )}
+      <div className="mission-buttons" role="group"
+        aria-label="Export the measured decision story">
+        <Button onClick={copyStory}>Copy decision story</Button>
+        <Button onClick={downloadStory}>Download .txt</Button>
+      </div>
+      {exportNote && (
+        <p className="mission-note" role="status">{exportNote}</p>
       )}
       <p className="mission-note">
         {gfLast

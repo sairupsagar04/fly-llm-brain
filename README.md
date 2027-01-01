@@ -125,7 +125,14 @@ Spiking spot value, same protocol: odor-left turn -0.451
 (~100% interface term — DNa pools do not spike under odor/vision).
 
 Full logs, protocols and superseded tables:
-[docs/measurements.md](docs/measurements.md).
+[docs/measurements.md](docs/measurements.md). Presenting it?
+[docs/demo-script.md](docs/demo-script.md) (60-second script) and
+[docs/interview-qa.md](docs/interview-qa.md) — same numbers,
+same honesty limits, no upgraded claims. First visit: the
+START HERE panel walks four falsifiable viewer actions (place
+food, place threat, pure-connectome toggle, silence DNp01);
+the causality HUD copies/downloads a measured decision story
+(seed, shares, latency, outcome, honesty footer).
 
 **Reproduce each published number:**
 

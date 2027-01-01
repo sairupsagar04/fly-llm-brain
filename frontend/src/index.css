@@ -485,3 +485,54 @@ body {
   font-family: var(--mono); font-size: 8px; font-weight: 800;
   letter-spacing: .12em; color: var(--muted); pointer-events: none;
 }
+
+/* ---------- start-here onboarding (first 30 seconds) ---------- */
+.start-here {
+  right: 18px; top: 64px; z-index: 24;
+  width: min(330px, calc(100% - 36px));
+  padding: 9px 11px 10px; pointer-events: auto;
+  max-height: calc(100% - 190px); overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.start-here .mission-head .btn-ghost { margin-left: 2px; }
+.start-here-reopen {
+  right: 18px; top: 64px; z-index: 24; cursor: pointer;
+  padding: 7px 12px 6px; font-weight: 800; letter-spacing: .14em;
+  color: var(--accent); border-color: var(--accent);
+}
+.start-here-reopen:hover { background: var(--accent); color: #08181c; }
+.start-here-reopen:focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.start-steps {
+  list-style: none; margin: 8px 0 0; padding: 0;
+  display: flex; flex-direction: column; gap: 9px;
+}
+.start-steps li {
+  display: grid; grid-template-columns: 20px 1fr; gap: 7px;
+  border-top: 1px solid var(--line); padding-top: 8px;
+}
+.start-steps li.is-done .start-step-title { color: var(--meadow); }
+.start-step-n {
+  width: 18px; height: 18px; display: flex; align-items: center;
+  justify-content: center; border: 1px solid var(--line-bright);
+  clip-path: var(--chamfer-sm); font-weight: 800; font-size: 10px;
+  color: var(--accent);
+}
+.start-steps li.is-done .start-step-n {
+  border-color: var(--meadow); color: var(--meadow);
+}
+.start-step-title { margin: 0; font-weight: 800; letter-spacing: .03em; }
+.start-steps .btn { margin-top: 6px; }
+@media (max-width: 760px) {
+  /* Causality HUD owns the left column on mobile; start-here
+     becomes a right-anchored sheet below the source plate and
+     scrolls internally so the fly stays visible. */
+  .start-here {
+    right: 10px; top: 122px;
+    width: min(300px, calc(100% - 20px));
+    max-height: calc(100dvh - 330px);
+  }
+  .start-here-reopen { right: 10px; top: 122px; }
+  .start-steps .btn { min-height: 38px; }
+}

@@ -4,6 +4,7 @@ import BrainBoard from './components/panel/BrainBoard'
 import TacticalToolbar from './components/hud/TacticalToolbar'
 import MissionHud from './components/hud/MissionHud'
 import CausalityHud from './components/hud/CausalityHud'
+import StartHereHud from './components/hud/StartHereHud'
 import DevMeter from './components/hud/DevMeter'
 import { connectBackend } from './services/api'
 import { decodeShareParams } from './sim/lab'
@@ -209,6 +210,7 @@ export default function App() {
             </span>
           )}
         </div>
+        <StartHereHud />
         <CausalityHud />
         <MissionHud />
         <DevMeter />
