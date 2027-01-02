@@ -1,13 +1,13 @@
 {
  "format": "fly-llm-brain/connectome-csr",
- "format_version": 1,
+ "format_version": 2,
  "brain": "malecns",
  "label": "MaleCNS v1.0 male CNS subcircuit (CC BY 4.0)",
  "subtitle": "7,998 of ~165k neurons",
  "neurons": 7998,
  "edges": 327173,
- "raw_bytes": 1459725,
- "sha256": "1e441c479e35d86383568e8a631f4d0254142f6cf999879d6f7a387d28b0ce8b",
+ "raw_bytes": 1475701,
+ "sha256": "072a4785291226e3b4966cff3851db3b45c7c80368e211a20b1823e1f2527da7",
  "pack_file": "malecns-csr.bin.gz.b64",
  "encoding": "base64(gzip(little-endian binary sections))",
  "weight_formula": "post-normalized weight = counts[k] / denom[post]; signed synapse counts from the Python loader (sign from predicted neurotransmitter), exactly reproducing normalize=\"post\" float64 weights",
@@ -18,31 +18,31 @@
    "bytes": 31996
   },
   "indices": {
-   "offset": 32000,
+   "offset": 31996,
    "bytes": 654346
   },
   "counts": {
-   "offset": 686352,
+   "offset": 686344,
    "bytes": 654346
   },
   "denom": {
-   "offset": 1340704,
+   "offset": 1340692,
    "bytes": 15996
   },
   "ids": {
-   "offset": 1356704,
+   "offset": 1356688,
    "bytes": 31992
   },
   "codes": {
-   "offset": 1388696,
-   "bytes": 39990
+   "offset": 1388680,
+   "bytes": 55986
   },
   "name_idx": {
-   "offset": 1428688,
+   "offset": 1444668,
    "bytes": 15996
   },
   "names_utf8": {
-   "offset": 1444688,
+   "offset": 1460664,
    "bytes": 15037
   }
  },
@@ -83,17 +83,56 @@
    "octopamine",
    "serotonin",
    "dopamine"
+  ],
+  "super_class": [
+   "descending_neuron",
+   "visual_projection",
+   "cb_intrinsic",
+   "visual_centrifugal",
+   "ol_intrinsic",
+   "ascending_neuron",
+   "cb_sensory",
+   "sensory_ascending",
+   "efferent_ascending",
+   "vnc_intrinsic",
+   "vnc_sensory"
+  ],
+  "cell_class": [
+   "",
+   "ALPN",
+   "ol_bilateral",
+   "ALLN",
+   "ALIN",
+   "ALON",
+   "MBON",
+   "olfactory",
+   "gustatory",
+   "SEZPN",
+   "thermosensory",
+   "mechanosensory",
+   "CX",
+   "hygrosensory",
+   "unknown_sensory"
   ]
  },
- "codes_per_neuron": 5,
+ "codes_per_neuron": 7,
+ "code_fields": [
+  "role",
+  "modality",
+  "action",
+  "side",
+  "neurotransmitter",
+  "super_class",
+  "cell_class"
+ ],
  "license": "CC BY 4.0 -- MaleCNS / Janelia FlyEM, attribution required; see DATA_LICENSE.md",
- "attribution": "MaleCNS v1.0 (Berg et al., Cell 2026; Janelia FlyEM, Google Research, Cambridge, MRC LMB)",
+ "attribution": "MaleCNS v1.0 (Berg et al., Cell 2026; Janelia FlyEM, Google Research, Cambridge, MRC LMB; see data-malecns/provenance.json)",
  "source_files": {
   "neurons.json_sha256": "96eb54668e846864012d5a16b26b6fff71066246653cdf3dc016fe2f62f1cf38",
   "connections.csv.gz.b64_sha256": "09c845d7d0c0aa1809e1a3b7e2d1e810fd502332c816249e0f9bc39bdf97ff4e"
  },
- "generated_by": "Python flybrain.connectome.load_connectome(normalize=\"none\"|\"post\") pack script run 2026-12-31; regenerate from data-malecns/ sources",
+ "generated_by": "tools/build_connectome_pack.py (format v2, 2027-01-02: super_class + cell_class codes added)",
  "honesty": "Neurotransmitters are consensus predictions; sensory/motor action labels are a documented simulator-interface heuristic; rate dynamics are an abstraction, not measured biology.",
- "gzip_bytes": 871484,
- "b64_bytes": 1177270
+ "gzip_bytes": 874837,
+ "b64_bytes": 1181801
 }
