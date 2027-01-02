@@ -23,6 +23,11 @@ export type WorkerIn =
       pure: boolean; gfCut: boolean
       silencedIds: string[]; shuffleSeed: number | null
       resetBrain: boolean
+      /** Second fly (social): channels for a second RateSim state
+       *  in the same worker, sent at half tick rate. Sensing is
+       *  modelled conspecific geometry (sim/social.ts), labelled;
+       *  no social circuit is claimed. */
+      companionChannels?: Channels | null
     }
   | { type: 'reset' }
   | {
@@ -59,6 +64,12 @@ export type WorkerOut =
       injected: number; warmupSteps: number
       shuffle: ShuffleReport | null
       tickMs: number
+      companion?: {
+        commands: Commands
+        components: Record<string, ComponentSplit>
+        pools: Record<string, { mean: number | null; count: number }>
+        tickMs: number
+      } | null
     }
   | { type: 'benchProgress'; id: number; pure: boolean
       elapsedS: number; timeoutS: number }

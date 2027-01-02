@@ -296,3 +296,29 @@ same runs: white-noise input variance ratio filtered/raw ~0.20;
 live rate run mean |delta turn| 0.00060 raw -> 0.00046 filtered
 (variance is dominated by real signal change, so the live reduction
 is modest); spiking thrust mean |delta| 0.0288 -> 0.0093.
+
+
+## 2027-01-02 phase: odor audit, social fly, optic audit, perf
+
+- **Odor lateralisation (pre-registered)**: ALPN selected on
+  train seeds 0-49 (50/50 paired sign-correct), held-out seeds
+  1000-1099 **100/100**, Dale-preserving null N=100 p=0.0099,
+  z=+24.9. ALLN also 100/100; LH/MBON/composite 0/100; DNa01
+  100/100 at +0.0003 magnitude. **Bilateral-gradient validity
+  check failed** (ALPN score left-signed at every bilateral
+  gradient, e.g. 0.4/0.8 -> -0.040), so ALPN adopted as
+  causality-trace pool only; decoder unchanged, odor sign
+  remains interface-carried. Full protocol/results:
+  docs/odor-lateralisation-audit.md, docs/odor-audit-results.json.
+- **Second fly**: same MaleCNS worker graph, second RateSim
+  state, half tick rate, modelled conspecific sensing labelled
+  `modelled_conspecific_sensing_not_social_circuit`, guard sheds
+  companion after sustained worker tick >28 ms.
+- **Optic audit**: extract has ol_intrinsic 950 / Tm 380 / LC 893
+  but R1-R8/L1-L5/Mi = 0 and no column coordinates; vision is
+  LC4/LPLC2 pool injection, optic pools barely respond
+  (docs/optic-audit.md). Pack v2 preserves super/cell class.
+- **Perf**: main gzip 106.8 kB, lazy scene 259.2 kB, total JS
+  gzip 389.5 kB, budget-checked (docs/perf-budget.md);
+  DevMeter p50/p95/p99/1%-low + copyable perf sample.
+- Tests: Python 243 (2 skipped), frontend 194/194, build clean.

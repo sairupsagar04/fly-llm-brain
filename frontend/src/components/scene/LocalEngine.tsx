@@ -14,9 +14,13 @@
 import { useEffect, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import {
-  localDriverFlags, movingDotRef, simRef, trainingRef,
-  useSimStore, type TickPayload, type Vec3,
+  companionPoseRef, localDriverFlags, movingDotRef, simRef,
+  trainingRef, useSimStore, type TickPayload, type Vec3,
 } from '../../store/useSimStore'
+import {
+  COMPANION_TICK_EVERY, CompanionGuard, mergeSocialChannels,
+  socialStimulus,
+} from '../../sim/social'
 import {
   createSim, stepSim, swoopThreat,
   type Env, type FlightState, type LocalControlMode, type Motor,
@@ -38,6 +42,10 @@ interface PendingTick {
   sensory: WorldSensory
   channels: Record<string, number>
   dt: number
+  companionSensory: WorldSensory | null
+  companionDt: number
+  socialDistanceM: number | null
+  socialSide: number
 }
 
 export default function LocalEngine() {
@@ -53,6 +61,9 @@ export default function LocalEngine() {
   const silencedCache = useRef<{ key: string; ids: string[] }>({
     key: '', ids: [],
   })
+  const companionWorldRef = useRef<WorldState | null>(null)
+  const companionGuardRef = useRef(new CompanionGuard())
+  const lastCompanionPublishMs = useRef(0)
 
   useEffect(() => {
     onWorkerTick((result: TickResult) => {
@@ -65,6 +76,49 @@ export default function LocalEngine() {
         world, result.commands, pending.sensory, pending.dt)
       const state = (stateLabel === 'FEEDING'
         ? 'LANDED' : stateLabel) as FlightState
+
+      // Second fly: step its body with its own connectome commands
+      // (same worker graph, half tick rate). Guard sheds it if
+      // worker ticks stay over budget -- labelled in the HUD.
+      const companionWorld = companionWorldRef.current
+      if (result.companion && companionWorld && pending.companionSensory) {
+        const cLabel = stepBody(
+          companionWorld, result.companion.commands,
+          pending.companionSensory, pending.companionDt)
+        companionPoseRef.pos = [...companionWorld.pos] as Vec3
+        companionPoseRef.vel = [...companionWorld.vel] as Vec3
+        companionPoseRef.heading = companionWorld.heading
+        companionPoseRef.pitch = companionWorld.pitch
+        companionPoseRef.roll = companionWorld.roll
+        companionPoseRef.wingSpeed = companionWorld.wingSpeed
+        companionPoseRef.landed = companionWorld.landed
+        companionPoseRef.escape = result.companion.commands.escape
+        companionPoseRef.proboscisExtend =
+          result.companion.commands.proboscis_extend
+        companionPoseRef.state = cLabel
+        companionPoseRef.distanceM = pending.socialDistanceM
+        companionPoseRef.side = pending.socialSide
+        const nowMs = performance.now()
+        if (nowMs - lastCompanionPublishMs.current > 250) {
+          lastCompanionPublishMs.current = nowMs
+          s.setCompanion({
+            state: cLabel,
+            distanceM: pending.socialDistanceM,
+            side: pending.socialSide,
+            turn: result.companion.commands.turn,
+            turnConnectomeShare:
+              result.companion.components.turn?.connectome_share ?? null,
+            escape: result.companion.commands.escape,
+            tickMs: result.companion.tickMs,
+          })
+        }
+        if (!companionGuardRef.current.observe(result.tickMs) &&
+            !s.socialShed) {
+          s.setSocialShed(true)
+          s.logEvent('companion fly shed — worker tick over ' +
+            'budget (performance guard); toggle SOCIAL to retry')
+        }
+      }
 
       // Client challenge scoring (shared with the bench worker).
       const ch = challengeRef.current
@@ -294,7 +348,45 @@ export default function LocalEngine() {
       challengeRef.current.run.preTick(challengeRef.current.elapsed)
     }
     const sensory = senseWorld(world)
-    const channels = channelsFromSensory(sensory)
+    let channels = channelsFromSensory(sensory)
+    // Second fly (social): companion world shares obstacles/foods/
+    // threat; each fly senses the other through modelled
+    // conspecific geometry (sim/social.ts, labelled). Companion
+    // brain ticks every COMPANION_TICK_EVERY primary ticks.
+    let companionChannels: Record<string, number> | null = null
+    let companionSensory: WorldSensory | null = null
+    let socialDistanceM: number | null = null
+    let socialSide = 0
+    const socialOn = s.socialEnabled && !s.socialShed && !challengeActive
+    if (socialOn) {
+      if (!companionWorldRef.current) {
+        companionWorldRef.current = createWorld(
+          s.obstacles, s.foods,
+          [world.pos[0] + 2.5, world.pos[1] + 0.2, world.pos[2] - 1.5],
+          world.heading - 0.7)
+        companionGuardRef.current.reset()
+      }
+      const cw = companionWorldRef.current
+      cw.obstacles = world.obstacles
+      cw.foods = world.foods
+      cw.threat = world.threat
+      cw.threatUntil = world.threatUntil
+      cw.lightOn = world.lightOn
+      const stimForPrimary = socialStimulus(
+        world.pos, world.heading, world.vel, cw.pos, cw.vel)
+      channels = mergeSocialChannels(channels, stimForPrimary)
+      socialDistanceM = stimForPrimary.distanceM
+      socialSide = stimForPrimary.side
+      if (seq.current % COMPANION_TICK_EVERY === 0) {
+        companionSensory = senseWorld(cw)
+        const stimForCompanion = socialStimulus(
+          cw.pos, cw.heading, cw.vel, world.pos, world.vel)
+        companionChannels = mergeSocialChannels(
+          channelsFromSensory(companionSensory), stimForCompanion)
+      }
+    } else if (!s.socialEnabled) {
+      companionWorldRef.current = null
+    }
     const silencedKey = Object.entries(s.silencedNeurons)
       .filter(([, v]) => v).map(([k]) => k).sort().join(',')
     if (silencedCache.current.key !== silencedKey) {
@@ -305,13 +397,18 @@ export default function LocalEngine() {
           : [],
       }
     }
-    pendingRef.current = { sensory, channels, dt }
+    pendingRef.current = {
+      sensory, channels, dt, companionSensory,
+      companionDt: dt * COMPANION_TICK_EVERY,
+      socialDistanceM, socialSide,
+    }
     const sent = sendWorkerTick({
       seq: ++seq.current, channels,
       pure: s.pureConnectome, gfCut: s.gfCut,
       silencedIds: silencedCache.current.ids,
       shuffleSeed: s.shuffleSeed,
       resetBrain: localDriverFlags.resetBrain,
+      companionChannels,
     })
     if (sent) {
       acc.current = 0

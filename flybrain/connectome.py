@@ -82,6 +82,13 @@ class Neuron:
     # by-side audit readout needs it, and dropping it silently made
     # left/right motor pools indistinguishable downstream.
     side: str = ""
+    # Source annotation classes (MaleCNS super_class / cell_class,
+    # e.g. ol_intrinsic / ALPN). Preserved 2027-01-02 for the odor
+    # + optic audits: dropping them made annotation-defined pools
+    # (ALPN, ALLN, MBON, optic intrinsic) invisible downstream.
+    # Empty when the source file carries no such annotation.
+    super_class: str = ""
+    cell_class: str = ""
 
 
 @dataclass
@@ -149,7 +156,11 @@ def load_neurons(path, strict=False) -> list[Neuron]:
         out.append(Neuron(id=str(r["id"]), name=str(r.get("name", "")),
                           role=role, modality=modality,
                           action=str(r.get("action", "")).strip().lower(),
-                          neurotransmitter=nt, side=side))
+                          neurotransmitter=nt, side=side,
+                          super_class=str(r.get("super_class", "")
+                                          or "").strip(),
+                          cell_class=str(r.get("cell_class", "")
+                                         or "").strip()))
     if problems and strict:
         raise ValueError("neuron validation failed: " + "; ".join(problems[:10]))
     if len({n.id for n in out}) != len(out):

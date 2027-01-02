@@ -31,6 +31,9 @@ export default function CausalityHud() {
   const pureConnectome = useSimStore(s => s.pureConnectome)
   const gfCut = useSimStore(s => s.gfCut)
   const shuffleSeed = useSimStore(s => s.shuffleSeed)
+  const socialEnabled = useSimStore(s => s.socialEnabled)
+  const socialShed = useSimStore(s => s.socialShed)
+  const companion = useSimStore(s => s.companion)
   const [exportNote, setExportNote] = useState<string | null>(null)
   const story = () => buildDecisionStory({
     trial, causality, engineSource, pureConnectome, gfCut,
@@ -98,6 +101,18 @@ export default function CausalityHud() {
         </div>
       )}
 
+      {socialEnabled && (
+        <p className="mission-note" role="status">
+          {socialShed
+            ? 'Companion fly shed by performance guard (worker tick over budget) — toggle Social to retry.'
+            : companion
+              ? `Companion fly (same MaleCNS graph, modelled social sensing): ${companion.state}` +
+                ` · ${companion.distanceM != null ? companion.distanceM.toFixed(1) + ' m' : '—'}` +
+                ` · turn ${fmt(companion.turn)} (connectome ${companion.turnConnectomeShare != null ? Math.round(companion.turnConnectomeShare * 100) + '%' : '—'})` +
+                ` · escape ${fmt(companion.escape)}`
+              : 'Companion fly warming up in the worker…'}
+        </p>
+      )}
       <div className="trial-head">
         <span className="mission-kicker">VIEWER TRIAL</span>
         {trial.phase === 'running' && (

@@ -102,6 +102,12 @@ body {
   border: 1px solid var(--accent); padding: 1px 4px; font-size: 9px;
 }
 .dev-meter-body { line-height: 1.5; min-width: 27ch; }
+.dev-meter-copy {
+  pointer-events: auto; font: inherit; font-size: 10px;
+  letter-spacing: .08em; color: var(--accent);
+  background: transparent; border: 1px solid var(--line);
+  padding: 3px 6px; cursor: pointer; min-height: 28px;
+}
 .break-anywhere { overflow-wrap: anywhere; }
 .loading-meadow {
   height: 100%; display: flex; align-items: center; justify-content: center;

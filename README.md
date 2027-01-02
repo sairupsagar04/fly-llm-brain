@@ -59,6 +59,12 @@ reflex/MLP hybrid that is **not** the connectome, and says so.
   (1,447 / 23,324, `--brain flywire`), plus a labelled synthetic
   fallback (108 neurons). Rate dynamics by default, LIF spiking
   as an option, persistent state across ~18 Hz ticks.
+- **Second fly (Social toggle, worker engine):** a companion fly
+  steered by a second state of the same MaleCNS worker graph at
+  half tick rate, with modelled conspecific odor/vision sensing
+  between the bodies (labelled; no social circuit claimed) and a
+  performance guard that sheds it if worker ticks stay over
+  budget.
 - **Honesty panels:** "What I made up" lists real wiring vs
   hand-set terms; taste valence, proboscis and odor→food learning
   (Rescorla–Wagner) are modelled interface terms, labelled as such.
@@ -105,7 +111,7 @@ The LLM sits beside this loop (async translate/explain only).
 | Giant-fiber cut (MaleCNS, re-measured 2026-12-31) | median latency intact→cut 1→5 … 6→no escape ticks by ramp speed; interface delta exactly 0.000 |
 | Vision-turn connectome share (2026-12-31) | 0.3%/7.3% → 32%/28% (left/right) via evoked composite readout |
 | Looming-escape connectome share (2026-12-31) | 42% → 50% MaleCNS; 30% → 38% FlyWire; cruise escape stays 0.000 |
-| Odor turn | share ~5%, sign still interface — the graph does not lateralise odor correctly; disclosed, not hidden |
+| Odor turn | share ~5%, sign still interface. 2027-01-02 pre-registered audit: ALPN/ALLN pools lateralise one-sided odor (held-out 100/100, Dale-null p=0.0099) but fail bilateral gradients, so no steering adoption — ALPN is a trace pool (docs/odor-lateralisation-audit.md) |
 | Taste pool | real 211-neuron MaleCNS gustatory pool, mean 0.237 cruise → 0.973 at taste=1; valence/proboscis modelled |
 
 Pinned sensitivity summary (rate, filtered, connectome +
@@ -125,7 +131,11 @@ Spiking spot value, same protocol: odor-left turn -0.451
 (~100% interface term — DNa pools do not spike under odor/vision).
 
 Full logs, protocols and superseded tables:
-[docs/measurements.md](docs/measurements.md). Presenting it?
+[docs/measurements.md](docs/measurements.md). Odor deep dive:
+[docs/odor-lateralisation-audit.md](docs/odor-lateralisation-audit.md);
+optic-column audit: [docs/optic-audit.md](docs/optic-audit.md);
+bundle/perf budget: [docs/perf-budget.md](docs/perf-budget.md).
+Presenting it?
 [docs/demo-script.md](docs/demo-script.md) (60-second script) and
 [docs/interview-qa.md](docs/interview-qa.md) — same numbers,
 same honesty limits, no upgraded claims. First visit: the

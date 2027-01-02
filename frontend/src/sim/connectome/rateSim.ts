@@ -345,6 +345,26 @@ export class RateSim {
           meta.side === 'left') push(this.pools, 'dna_left', i)
       if ((meta.name === 'DNa01' || meta.name === 'DNa02') &&
           meta.side === 'right') push(this.pools, 'dna_right', i)
+      // 2027-01-02 odor/optic audit pools (pack v2 annotations).
+      // ALPN is a measured trace pool, NOT a steering readout:
+      // it lateralises one-sided odor but fails bilateral
+      // gradients (docs/odor-lateralisation-audit.md).
+      if (meta.cellClass === 'ALPN' && meta.side === 'left') {
+        push(this.pools, 'alpn_left', i)
+      } else if (meta.cellClass === 'ALPN' && meta.side === 'right') {
+        push(this.pools, 'alpn_right', i)
+      }
+      if (meta.superClass === 'ol_intrinsic' && meta.side === 'left') {
+        push(this.pools, 'ol_intrinsic_left', i)
+      } else if (meta.superClass === 'ol_intrinsic' &&
+          meta.side === 'right') {
+        push(this.pools, 'ol_intrinsic_right', i)
+      }
+      if (meta.name.startsWith('Tm') && meta.side === 'left') {
+        push(this.pools, 'tm_left', i)
+      } else if (meta.name.startsWith('Tm') && meta.side === 'right') {
+        push(this.pools, 'tm_right', i)
+      }
       if (meta.action === 'flight') push(this.pools, 'flight_dn', i)
       else if (meta.action === 'turn_left') {
         push(this.pools, 'turn_left_pool', i)

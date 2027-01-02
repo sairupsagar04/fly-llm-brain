@@ -31,7 +31,9 @@ export interface PackManifest {
   dictionaries: {
     role: string[]; modality: string[]; action: string[]
     side: string[]; neurotransmitter: string[]
+    super_class?: string[]; cell_class?: string[]
   }
+  code_fields?: string[]
   codes_per_neuron: number
   license: string
   attribution: string
@@ -49,6 +51,9 @@ export interface NeuronMeta {
   action: string
   side: string
   neurotransmitter: string
+  /** MaleCNS annotation classes (pack v2+; '' on v1 packs). */
+  superClass: string
+  cellClass: string
 }
 
 /** Parsed connectome: CSR by post-synaptic row + neuron metadata. */
@@ -65,7 +70,8 @@ export interface ConnectomePack {
   /** Sum of |counts| per post row (post-normalisation denominator). */
   denom: Uint16Array
   ids: Uint32Array
-  /** 5 code bytes per neuron: role, modality, action, side, nt. */
+  /** Code bytes per neuron (v2: role, modality, action, side, nt,
+   *  super_class, cell_class; v1 packs carry the first five). */
   codes: Uint8Array
   nameIdx: Uint16Array
   names: string[]
@@ -149,6 +155,10 @@ export function neuronMeta(pack: ConnectomePack, i: number): NeuronMeta {
     action: d.action[pack.codes[c + 2]] ?? '',
     side: d.side[pack.codes[c + 3]] ?? '',
     neurotransmitter: d.neurotransmitter[pack.codes[c + 4]] ?? '',
+    superClass: pack.manifest.codes_per_neuron > 5
+      ? d.super_class?.[pack.codes[c + 5]] ?? '' : '',
+    cellClass: pack.manifest.codes_per_neuron > 6
+      ? d.cell_class?.[pack.codes[c + 6]] ?? '' : '',
   }
 }
 

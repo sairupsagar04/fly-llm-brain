@@ -26,6 +26,12 @@ const post = (msg: WorkerOut, transfer: Transferable[] = []) =>
 let pack: ConnectomePack | null = null
 let sim: RateSim | null = null
 let filter = new CommandFilter()
+// Second fly: independent RateSim state over the SAME pack/graph
+// (social phase). Created lazily on first companion tick; shares
+// shuffle/silencing/pure/gf settings with the primary so the
+// comparison stays honest. Half tick rate is enforced main-side.
+let companionSim: RateSim | null = null
+let companionFilter = new CommandFilter()
 let appliedShuffle: number | null | undefined = undefined
 let appliedSilenced = ''
 
@@ -67,6 +73,8 @@ async function init(manifestUrl: string, packUrl: string): Promise<void> {
   pack = parsePack(raw, manifest)
   sim = new RateSim(pack)
   filter = new CommandFilter()
+  companionSim = null
+  companionFilter = new CommandFilter()
   appliedShuffle = undefined
   appliedSilenced = ''
   // Main thread gets its own copies for graph/inspect; the worker
@@ -96,11 +104,14 @@ function tick(msg: Extract<WorkerIn, { type: 'tick' }>): void {
   if (msg.shuffleSeed !== appliedShuffle) {
     sim.setShuffle(msg.shuffleSeed)
     filter.reset()
+    companionSim?.setShuffle(msg.shuffleSeed)
+    companionFilter.reset()
     appliedShuffle = msg.shuffleSeed
   }
   const silencedKey = [...msg.silencedIds].sort().join(',')
   if (silencedKey !== appliedSilenced) {
     sim.setSilenced(msg.silencedIds)
+    companionSim?.setSilenced(msg.silencedIds)
     appliedSilenced = silencedKey
   }
   const { injected, warmupSteps } = sim.tick(msg.channels)
@@ -117,6 +128,45 @@ function tick(msg: Extract<WorkerIn, { type: 'tick' }>): void {
     population, msg.channels, populationBySide, msg.pure)
   const commands = filter.update(commandsRaw, TICK_DT)
   const activations = new Float32Array(sim.activation)
+  let companion: {
+    commands: ReturnType<typeof decodeCalibrated>['commands']
+    components: ReturnType<typeof decodeCalibrated>['components']
+    pools: ReturnType<RateSim['poolMeans']>
+    tickMs: number
+  } | null = null
+  if (msg.companionChannels) {
+    const cStarted = performance.now()
+    if (!companionSim) {
+      companionSim = new RateSim(pack)
+      companionFilter = new CommandFilter()
+      if (appliedShuffle !== undefined && appliedShuffle !== null) {
+        companionSim.setShuffle(appliedShuffle)
+      }
+      if (appliedSilenced) {
+        companionSim.setSilenced(appliedSilenced.split(','))
+      }
+    }
+    if (msg.resetBrain) {
+      companionSim.reset()
+      companionFilter.reset()
+    }
+    companionSim.tick(msg.companionChannels)
+    const cPop = companionSim.population()
+    const cSide = companionSim.populationBySide()
+    if (msg.gfCut) {
+      cPop['escape_jump'] = 0
+      cSide['escape_jump:left'] = 0
+      cSide['escape_jump:right'] = 0
+    }
+    const decoded = decodeCalibrated(
+      cPop, msg.companionChannels, cSide, msg.pure)
+    companion = {
+      commands: companionFilter.update(decoded.commands, TICK_DT * 2),
+      components: decoded.components,
+      pools: companionSim.poolMeans(),
+      tickMs: performance.now() - cStarted,
+    }
+  }
   post({
     type: 'tickResult', seq: msg.seq,
     commands, commandsRaw, components,
@@ -128,6 +178,7 @@ function tick(msg: Extract<WorkerIn, { type: 'tick' }>): void {
     injected, warmupSteps,
     shuffle: sim.shuffle,
     tickMs: performance.now() - started,
+    companion,
   }, [activations.buffer])
 }
 
@@ -181,6 +232,8 @@ self.onmessage = (e: MessageEvent<WorkerIn>) => {
       else if (msg.type === 'reset') {
         sim?.reset()
         filter.reset()
+        companionSim?.reset()
+        companionFilter.reset()
       }
     } catch (err) {
       post({

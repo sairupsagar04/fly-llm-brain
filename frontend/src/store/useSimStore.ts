@@ -478,6 +478,36 @@ export const visualPoseRef = {
 }
 
 /**
+ * Second fly pose (social phase): written by LocalEngine when the
+ * companion brain ticks, read per-frame by the companion FlyModel.
+ * Mutable ref, never React state. Sensing between flies is
+ * modelled conspecific geometry (sim/social.ts), labelled; the
+ * companion steers through the same MaleCNS worker graph.
+ */
+export const companionPoseRef = {
+  pos: [2.5, 1.8, 3] as Vec3,
+  vel: [0, 0, -1] as Vec3,
+  heading: -0.4, pitch: 0, roll: 0,
+  quat: quatFromPose(-0.4, 0, 0) as Quat,
+  wingSpeed: 1,
+  landed: false,
+  escape: 0,
+  proboscisExtend: 0,
+  state: 'CRUISING',
+  distanceM: null as number | null,
+  side: 0,
+}
+export interface CompanionTelemetry {
+  state: string
+  distanceM: number | null
+  side: number
+  turn: number
+  turnConnectomeShare: number | null
+  escape: number
+  tickMs: number | null
+}
+
+/**
  * Placement ghost ground point, written by terrain pointer-move and
  * read per-frame by the ghost mesh. Deliberately NOT React/Zustand
  * state: pointer-move must never re-render the HUD. Null = no ghost
@@ -543,6 +573,13 @@ interface SimStore {
   lightOn: boolean; threatActive: boolean; placement: PlacementMode
   showRays: boolean; toggleRays: () => void
   showDevMeter: boolean; toggleDevMeter: () => void
+  /** Second fly (worker engine only; modelled social sensing). */
+  socialEnabled: boolean
+  toggleSocial: () => void
+  socialShed: boolean
+  setSocialShed: (shed: boolean) => void
+  companion: CompanionTelemetry | null
+  setCompanion: (c: CompanionTelemetry | null) => void
   backendMode: string | null
   gfCut: boolean
   experiment: GfExperimentState
@@ -701,6 +738,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
   shareDataWarning: null,
   shareDataHash: null,
   showDevMeter: devMeterFromUrl(),
+  socialEnabled: false,
+  socialShed: false,
+  companion: null,
   backendMode: null, decoder: null,
   decoderCalibration: null, commandComponents: null,
   threatPos: null,
@@ -946,6 +986,13 @@ export const useSimStore = create<SimStore>((set, get) => ({
     set({ placement })
   },
   toggleRays: () => set(s => ({ showRays: !s.showRays })),
+  toggleSocial: () => set(s => ({
+    socialEnabled: !s.socialEnabled,
+    socialShed: false,
+    companion: s.socialEnabled ? null : s.companion,
+  })),
+  setSocialShed: (socialShed) => set({ socialShed }),
+  setCompanion: (companion) => set({ companion }),
   toggleDevMeter: () => set(s => ({ showDevMeter: !s.showDevMeter })),
   cancelPlacement: () => {
     const mode = get().placement

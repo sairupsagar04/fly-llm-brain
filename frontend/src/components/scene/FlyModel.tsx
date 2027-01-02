@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
-import { useSimStore, visualPoseRef } from '../../store/useSimStore'
+import {
+  companionPoseRef, useSimStore, visualPoseRef,
+} from '../../store/useSimStore'
+import { quatFromPose } from '../../sim/poseBuffer'
 import { mulberry32, terrainHeight } from '../../sim/engine'
 import { wingBlurAmount } from '../../sim/wingBlur'
 import {
@@ -37,7 +40,9 @@ function segmentBetween(
   return { geo, position: mid, quaternion: quat }
 }
 
-export default function FlyModel() {
+export default function FlyModel(
+  { companion = false }: { companion?: boolean } = {},
+) {
   const root = useRef<THREE.Group>(null!), body = useRef<THREE.Group>(null!)
   const wingL = useRef<THREE.Group>(null!), wingR = useRef<THREE.Group>(null!)
   const wingMatL = useRef<THREE.MeshPhysicalMaterial>(null!)
@@ -53,7 +58,8 @@ export default function FlyModel() {
   const ring = useRef<THREE.Mesh>(null!)
   const shadow = useRef<THREE.Mesh>(null!)
   const flash = useRef(0)
-  const prevHeading = useRef(visualPoseRef.heading)
+  const prevHeading = useRef(companion
+    ? companionPoseRef.heading : visualPoseRef.heading)
   const bank = useRef(0)
   const bristles = useRef<THREE.InstancedMesh>(null!)
 
@@ -137,7 +143,7 @@ export default function FlyModel() {
   useFrame(({ clock }, rawDt) => {
     const t = clock.elapsedTime
     const dt = Math.min(rawDt, 0.05)
-    const v = visualPoseRef
+    const v = companion ? companionPoseRef : visualPoseRef
     root.current.position.set(v.pos[0], v.pos[1], v.pos[2])
     // bank from turn rate, smoothed (pose quat already has sim roll)
     let dh = v.heading - prevHeading.current
@@ -145,7 +151,10 @@ export default function FlyModel() {
     prevHeading.current = v.heading
     const turnRate = dt > 0 ? dh / dt : 0
     bank.current += (bankFromTurnRate(turnRate) - bank.current) * (1 - Math.exp(-6 * dt))
-    body.current.quaternion.set(v.quat[0], v.quat[1], v.quat[2], v.quat[3])
+    const quat = companion
+      ? quatFromPose(v.heading, v.pitch, v.roll)
+      : visualPoseRef.quat
+    body.current.quaternion.set(quat[0], quat[1], quat[2], quat[3])
     body.current.rotateZ(reducedMotion ? 0 : bank.current)
     const speed = Math.hypot(v.vel[0], v.vel[2])
     body.current.position.y = reducedMotion ? 0 : Math.sin(t * 9) * 0.006
@@ -185,7 +194,9 @@ export default function FlyModel() {
     // proboscis extension from decoder command (modelled feeding
     // interface term; sugar extends, bitter suppresses). Smoothed
     // so it unfurls instead of snapping with 10 Hz telemetry.
-    const probTarget = useSimStore.getState().proboscisExtend
+    const probTarget = companion
+      ? companionPoseRef.proboscisExtend
+      : useSimStore.getState().proboscisExtend
     proboscisLevel.current += (probTarget - proboscisLevel.current)
       * (1 - Math.exp(-8 * dt))
     if (proboscis.current) {
@@ -194,7 +205,9 @@ export default function FlyModel() {
       proboscis.current.scale.set(1, 0.55 + k * 0.75, 1)
     }
     // escape flash from motor state (read via getState: no re-render)
-    const escape = useSimStore.getState().motor.escape
+    const escape = companion
+      ? companionPoseRef.escape
+      : useSimStore.getState().motor.escape
     flash.current = reducedMotion ? 0 : escapeFlashStep(flash.current, escape, dt)
     if (flashMat.current) {
       flashMat.current.emissiveIntensity = flash.current * 1.6
@@ -217,14 +230,14 @@ export default function FlyModel() {
   })
 
   const chitin = { roughness: 0.62, metalness: 0.05 }
-  return <group ref={root} scale={0.62}>
+  return <group ref={root} scale={companion ? 0.56 : 0.62}>
     <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]} renderOrder={2}>
       <circleGeometry args={[0.5, 28]} />
       <meshBasicMaterial color="#0a1408" transparent opacity={0.4} depthWrite={false} />
     </mesh>
     <mesh ref={ring} rotation={[-Math.PI / 2, 0, 0]} renderOrder={999}>
       <ringGeometry args={[0.55, 0.68, 40]} />
-      <meshBasicMaterial color="#35c4dc" transparent opacity={0.55} depthTest={false} />
+      <meshBasicMaterial color={companion ? "#f2a541" : "#35c4dc"} transparent opacity={0.55} depthTest={false} />
     </mesh>
     <group ref={body}>
       {/* escape flash shell */}

@@ -1042,6 +1042,7 @@ export default function FlyEnvironment() {
   const foods = useSimStore(s => s.foods)
   const threatActive = useSimStore(s => s.threatActive)
   const lightOn = useSimStore(s => s.lightOn)
+  const socialEnabled = useSimStore(s => s.socialEnabled)
   useEffect(() => { document.title = 'Fly-LLM-Brain — outdoor Drosophila simulator' }, [])
   return (
     <Canvas shadows dpr={dpr} camera={{ position: [5.5, 4.2, 13], fov: 45, near: 0.1, far: 220 }} gl={{ antialias: true, powerPreference: 'high-performance', toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.08 }}>
@@ -1062,6 +1063,7 @@ export default function FlyEnvironment() {
       {threatActive && <ThreatMesh />}
       <MissionMarkers />
       <FlyModel />
+      {socialEnabled && <FlyModel companion />}
       <Sightlines />
       <LocalEngine />
       <DotMesh />

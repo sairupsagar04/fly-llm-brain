@@ -18,12 +18,14 @@ export default function TacticalToolbar() {
   const source = useSimStore(s => s.source)
   const showRays = useSimStore(s => s.showRays)
   const showDevMeter = useSimStore(s => s.showDevMeter)
+  const socialEnabled = useSimStore(s => s.socialEnabled)
+  const engineSource = useSimStore(s => s.engineSource)
   const training = useSimStore(s => s.training)
   const counts = useSimStore(s => s.counts)
   const {
     addObstacle, removeObstacle, triggerThreat, dropFood, togglePause,
     resetFly, setCamera, toggleLight, setPlacement, setSource,
-    toggleRays, toggleDevMeter, setTraining, clearObjects,
+    toggleRays, toggleDevMeter, setTraining, clearObjects, toggleSocial,
   } = useSimStore.getState()
 
   const placeBtn = (mode: PlacementMode, label: string) => (
@@ -83,6 +85,14 @@ export default function TacticalToolbar() {
         </Button>
         <Button active={showDevMeter} onClick={toggleDevMeter} aria-pressed={showDevMeter}>
           FPS
+        </Button>
+        <Button active={socialEnabled} onClick={toggleSocial}
+          aria-pressed={socialEnabled}
+          disabled={engineSource !== 'worker'}
+          title={engineSource === 'worker'
+            ? 'Second fly, same MaleCNS worker graph; modelled conspecific sensing (labelled), half tick rate'
+            : 'Second fly needs the browser connectome worker engine'}>
+          Social
         </Button>
       </div>
       <div className="strip-group">

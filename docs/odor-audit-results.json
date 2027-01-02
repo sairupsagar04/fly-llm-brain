@@ -1,0 +1,278 @@
+{
+ "protocol": "docs/odor-lateralisation-audit.md (pre-registered 2027-01-02)",
+ "pool_counts": {
+  "orn": {
+   "left": 209,
+   "right": 212
+  },
+  "alpn": {
+   "left": 169,
+   "right": 190
+  },
+  "alln": {
+   "left": 109,
+   "right": 118
+  },
+  "alpn_alln": {
+   "left": 278,
+   "right": 308
+  },
+  "lh": {
+   "left": 15,
+   "right": 13
+  },
+  "mbon": {
+   "left": 2,
+   "right": 2
+  },
+  "lh_mbon": {
+   "left": 17,
+   "right": 15
+  },
+  "dna01": {
+   "left": 1,
+   "right": 1
+  },
+  "dna02": {
+   "left": 1,
+   "right": 1
+  },
+  "composite": {
+   "left": 0,
+   "right": 0
+  }
+ },
+ "train_seeds": [
+  0,
+  49
+ ],
+ "heldout_seeds": [
+  1000,
+  1099
+ ],
+ "train": {
+  "orn": {
+   "n": 50,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.8605504299661387,
+   "mean_odor_left": -0.8570147336425558,
+   "mean_odor_right": 0.8640861262897217
+  },
+  "alpn": {
+   "n": 50,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.08441053712697377,
+   "mean_odor_left": -0.15358194376334253,
+   "mean_odor_right": 0.015239130490604996
+  },
+  "alln": {
+   "n": 50,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.0644212204009589,
+   "mean_odor_left": -0.12130248208870252,
+   "mean_odor_right": 0.007539958713215288
+  },
+  "alpn_alln": {
+   "n": 50,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.07664720571664085,
+   "mean_odor_left": -0.14170918685850248,
+   "mean_odor_right": 0.011585224574779224
+  },
+  "lh": {
+   "n": 50,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.027654858362278247,
+   "mean_odor_left": -0.08312056714674182,
+   "mean_odor_right": -0.027810850422185313
+  },
+  "mbon": {
+   "n": 50,
+   "paired_rate": 0.02,
+   "mean_lateralisation": 0.006757340104245978,
+   "mean_odor_left": 0.0011057693047595947,
+   "mean_odor_right": 0.01462044951325155
+  },
+  "lh_mbon": {
+   "n": 50,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.024904985033049356,
+   "mean_odor_left": -0.07523409077911229,
+   "mean_odor_right": -0.02542412071301357
+  },
+  "dna01": {
+   "n": 50,
+   "paired_rate": 0.98,
+   "mean_lateralisation": 0.0003138284799645368,
+   "mean_odor_left": -0.0003003954720470211,
+   "mean_odor_right": 0.00032726148788205254
+  },
+  "dna02": {
+   "n": 50,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 3.350234308699332e-05,
+   "mean_odor_left": -0.0033432371607214247,
+   "mean_odor_right": -0.0032762324745474383
+  },
+  "composite": {
+   "n": 50,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.0021104821321430442,
+   "mean_odor_left": -0.024686618983842043,
+   "mean_odor_right": -0.020465654719555956
+  }
+ },
+ "heldout": {
+  "orn": {
+   "n": 100,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.8588468478059242,
+   "mean_odor_left": -0.8550208596012115,
+   "mean_odor_right": 0.862672836010637
+  },
+  "alpn": {
+   "n": 100,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.08428979456730362,
+   "mean_odor_left": -0.15345900764531223,
+   "mean_odor_right": 0.015120581489295008
+  },
+  "alln": {
+   "n": 100,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.06435201555659922,
+   "mean_odor_left": -0.12113804207034647,
+   "mean_odor_right": 0.007565989042851957
+  },
+  "alpn_alln": {
+   "n": 100,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.07654637836712107,
+   "mean_odor_left": -0.14157191308802075,
+   "mean_odor_right": 0.01152084364622138
+  },
+  "lh": {
+   "n": 100,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.027595936583903153,
+   "mean_odor_left": -0.08294583709145031,
+   "mean_odor_right": -0.027753963923644008
+  },
+  "mbon": {
+   "n": 100,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.006736107923855495,
+   "mean_odor_left": 0.00112443992561994,
+   "mean_odor_right": 0.014596655773330929
+  },
+  "lh_mbon": {
+   "n": 100,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.02484892637530289,
+   "mean_odor_left": -0.07507038137673089,
+   "mean_odor_right": -0.025372528626125112
+  },
+  "dna01": {
+   "n": 100,
+   "paired_rate": 1.0,
+   "mean_lateralisation": 0.00032050104466158845,
+   "mean_odor_left": -0.00031327273592193306,
+   "mean_odor_right": 0.00032772935340124384
+  },
+  "dna02": {
+   "n": 100,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 3.3716780006071194e-05,
+   "mean_odor_left": -0.0033398474534250353,
+   "mean_odor_right": -0.0032724138934128928
+  },
+  "composite": {
+   "n": 100,
+   "paired_rate": 0.0,
+   "mean_lateralisation": 0.002163781677156638,
+   "mean_odor_left": -0.0247630519309916,
+   "mean_odor_right": -0.02043548857667833
+  }
+ },
+ "deterministic_peak1": {
+  "orn": {
+   "odor_left": -0.9049378316620897,
+   "odor_right": 0.9116589894480743,
+   "lateralisation": 0.908298410555082,
+   "paired": true
+  },
+  "alpn": {
+   "odor_left": -0.1565855157439766,
+   "odor_right": 0.018798924597510213,
+   "lateralisation": 0.0876922201707434,
+   "paired": true
+  },
+  "alln": {
+   "odor_left": -0.12180475053936954,
+   "odor_right": 0.010901374799660836,
+   "lateralisation": 0.06635306266951518,
+   "paired": true
+  },
+  "alpn_alln": {
+   "odor_left": -0.14373786193002125,
+   "odor_right": 0.015078088412974408,
+   "lateralisation": 0.07940797517149784,
+   "paired": true
+  },
+  "lh": {
+   "odor_left": -0.083033808009312,
+   "odor_right": -0.02567023022057104,
+   "lateralisation": 0.02868178889437048,
+   "paired": false
+  },
+  "mbon": {
+   "odor_left": 0.0011920450125570744,
+   "odor_right": 0.015206667852558508,
+   "lateralisation": 0.007007311420000717,
+   "paired": false
+  },
+  "lh_mbon": {
+   "odor_left": -0.0751712795161667,
+   "odor_right": -0.023514152139673443,
+   "lateralisation": 0.02582856368824663,
+   "paired": false
+  },
+  "dna01": {
+   "odor_left": -0.0003346900220128502,
+   "odor_right": 0.0003395027574654673,
+   "lateralisation": 0.00033709638973915875,
+   "paired": true
+  },
+  "dna02": {
+   "odor_left": -0.003401324682924209,
+   "odor_right": -0.0033387841191210264,
+   "lateralisation": 3.127028190159139e-05,
+   "paired": false
+  },
+  "composite": {
+   "odor_left": -0.02530913073017935,
+   "odor_right": -0.020762680513970788,
+   "lateralisation": 0.002273225108104281,
+   "paired": false
+  }
+ },
+ "null": {
+  "mode": "sign_preserving_degree",
+  "n": 100,
+  "real_lateralisation": 0.0876922201707434,
+  "null_mean": -0.0001396999369981757,
+  "null_sd": 0.00352393244933026,
+  "z": 24.924405155505877,
+  "p_empirical_one_sided": 0.009900990099009901
+ },
+ "gate": {
+  "selected": "alpn",
+  "heldout_paired_rate": 1.0,
+  "heldout_pass": true,
+  "null_p": 0.009900990099009901,
+  "null_pass": true,
+  "not_orn_control": true,
+  "adopt": true
+ },
+ "verdict": "ADOPT candidate alpn"
+}

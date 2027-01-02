@@ -12,7 +12,7 @@ import gzip, hashlib, json
 from pathlib import Path
 from .connectome import Connectome, Neuron, load_connectome
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # v2: side/super_class/cell_class preserved
 
 
 def _sha256_file(path) -> str:
@@ -39,7 +39,9 @@ def _serialize(conn: Connectome, key: str) -> dict:
         "source_label": conn.source_label,
         "neurons": [{"id": n.id, "name": n.name, "role": n.role,
                      "modality": n.modality, "action": n.action,
-                     "neurotransmitter": n.neurotransmitter}
+                     "neurotransmitter": n.neurotransmitter,
+                     "side": n.side, "super_class": n.super_class,
+                     "cell_class": n.cell_class}
                     for n in conn.neurons],
         "indptr": conn.indptr, "indices": conn.indices,
         "weights": conn.weights, "signs": conn.signs,

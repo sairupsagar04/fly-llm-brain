@@ -146,6 +146,7 @@ export interface TickRequest {
   silencedIds: string[]
   shuffleSeed: number | null
   resetBrain: boolean
+  companionChannels?: Channels | null
 }
 
 /** Send one tick if the worker is free. Returns false when a tick

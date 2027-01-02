@@ -62,6 +62,14 @@ def _pool_indices(conn):
         "lc4_right": [], "dnp01": [], "dna_left": [], "dna_right": [],
         "flight_dn": [], "turn_left_pool": [], "turn_right_pool": [],
         "escape_pool": [], "gustatory": [],
+        # 2027-01-02 odor audit: ALPN lateralises one-sided odor
+        # (held-out 100/100, null p=0.0099) but fails bilateral
+        # gradients, so it is a measured trace pool, NOT a
+        # steering readout (docs/odor-lateralisation-audit.md).
+        "alpn_left": [], "alpn_right": [],
+        # Optic audit pools (docs/optic-audit.md).
+        "ol_intrinsic_left": [], "ol_intrinsic_right": [],
+        "tm_left": [], "tm_right": [],
     }
     for i, n in enumerate(conn.neurons):
         if n.modality == "gustatory":
@@ -84,6 +92,21 @@ def _pool_indices(conn):
                 pools["dna_left"].append(i)
             elif n.side == "right":
                 pools["dna_right"].append(i)
+        if n.cell_class == "ALPN":
+            if n.side == "left":
+                pools["alpn_left"].append(i)
+            elif n.side == "right":
+                pools["alpn_right"].append(i)
+        if n.super_class == "ol_intrinsic":
+            if n.side == "left":
+                pools["ol_intrinsic_left"].append(i)
+            elif n.side == "right":
+                pools["ol_intrinsic_right"].append(i)
+        if n.name.startswith("Tm"):
+            if n.side == "left":
+                pools["tm_left"].append(i)
+            elif n.side == "right":
+                pools["tm_right"].append(i)
         if n.action == "flight":
             pools["flight_dn"].append(i)
         elif n.action == "turn_left":
@@ -221,7 +244,9 @@ def causality_info() -> dict:
                  "connectome/interface components -> filtered commands",
         "pools": ["ORN left/right (odor-labelled sensory)",
                   "LPLC2", "LC4 left/right", "DNp01",
-                  "DNa01/DNa02 left/right", "flight DN pool", "gustatory (taste intensity)"],
+                  "DNa01/DNa02 left/right", "flight DN pool", "gustatory (taste intensity)",
+                  "ALPN left/right (odor audit pool, not a steering readout)",
+                  "ol_intrinsic left/right", "Tm left/right"],
         "taste": "MaleCNS gustatory pool = taste intensity only "
                  "(211 neurons, no sweet/bitter valence in "
                  "annotations); valence interface only",

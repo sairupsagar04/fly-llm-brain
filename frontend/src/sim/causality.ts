@@ -162,7 +162,9 @@ export function traceRows(c: CausalityTrace): TraceRow[] {
       sensorLabel: `odor L ${fmt(s.odor_left)} / R ${fmt(s.odor_right)}`,
       sensorValue: Math.max(s.odor_left ?? 0, s.odor_right ?? 0),
       poolLabel: `ORN L ${fmt(p.orn_left?.mean)} (${p.orn_left?.count ?? 0})` +
-        ` · R ${fmt(p.orn_right?.mean)} (${p.orn_right?.count ?? 0})`,
+        ` · R ${fmt(p.orn_right?.mean)} (${p.orn_right?.count ?? 0})` +
+        ` → ALPN L ${fmt(p.alpn_left?.mean)} (${p.alpn_left?.count ?? 0})` +
+        ` · R ${fmt(p.alpn_right?.mean)} (${p.alpn_right?.count ?? 0})`,
       pool: pool('orn_right'),
       motorLabel: `turn ${fmt(cmd.turn)}`,
       commandValue: cmd.turn ?? 0,
